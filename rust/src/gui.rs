@@ -285,6 +285,12 @@ async fn api_steam(State(st): State<Arc<GuiState>>, Json(req): Json<SteamReq>) -
     Json(json!({ "ok": true })).into_response()
 }
 
+const FAVICON: &[u8] = include_bytes!("../../assets/darklua_icon.png");
+
+async fn favicon() -> Response {
+    ([(header::CONTENT_TYPE, "image/png")], FAVICON).into_response()
+}
+
 /// Forwards an allow-listed call to the bridge, attaching the bridge token server-side.
 async fn api_proxy(
     State(st): State<Arc<GuiState>>,
@@ -384,6 +390,7 @@ pub async fn run_gui(
 
     let app = Router::new()
         .route("/", get(page))
+        .route("/favicon.png", get(favicon))
         .route("/api/state", get(api_state))
         .route("/api/install", post(api_install))
         .route("/api/hook", post(api_hook))
