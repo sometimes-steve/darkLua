@@ -13,9 +13,6 @@ New-Item -ItemType Directory -Force $Stage | Out-Null
 foreach ($b in "darklua.exe", "darklua-gui.exe") {
     Copy-Item (Join-Path $Root "rust\target\release\$b") (Join-Path $Stage $b)
 }
-foreach ($f in "install.ps1", "uninstall.ps1") {
-    Copy-Item (Join-Path $Root $f) $Stage
-}
 
 $zip = Join-Path $Dist "darkLua-windows-x86_64.zip"
 Remove-Item -Force $zip -ErrorAction SilentlyContinue
