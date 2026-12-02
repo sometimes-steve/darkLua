@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 
 use crate::engine::{
     agent, appinfo, catalog, collections, ensure, install, license, lua, manifest,
-    queue::DownloadQueue, sources, steamhook,
+    sources, steamhook,
 };
 use crate::server::auth::get_or_create_token;
 use crate::server::routes::build_game_depots;
@@ -102,7 +102,7 @@ pub enum Commands {
         port: u16,
     },
 
-    #[command(about = "native Steam CEF integration (enable, disable, status, inject, restart)")]
+    #[command(about = "native Steam CEF integration (enable, disable, status, restart)")]
     SteamHook { action: String },
 
     #[command(about = "open the graphical control panel (install, hook, bridge, Steam, add game, download)")]
@@ -1101,19 +1101,6 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                         println!("CDP active: {}", rep["cdp_available"]);
                         println!("Tabs found: {}", rep["tabs_count"]);
                         println!("Bridge LaunchAgent: {}", rep["agent_installed"]);
-                    }
-                }
-                "inject" => {
-                    let db = Arc::new(Mutex::new(Database::open_for_paths(&paths)?));
-                    let q = DownloadQueue::new(Arc::clone(&db), paths.clone(), client.clone());
-                    let rep = steamhook::inject_and_drain_tabs(&client, &db, &paths, &q, true).await;
-                    if is_json {
-                        println!("{}", serde_json::to_string(&rep)?);
-                    } else {
-                        println!(
-                            "Injection completed. Tabs updated: {}",
-                            rep["injected_count"]
-                        );
                     }
                 }
                 "restart" => {

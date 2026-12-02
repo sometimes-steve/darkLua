@@ -509,7 +509,18 @@ pub async fn remove_game(
     let lua_file = state.paths.stplug_in_dir().join(format!("{target_id}.lua"));
     let _ = fs::remove_file(&lua_file);
 
+    state.queue.cancel(target_id);
     if !install::is_game_installed(state.paths.steamapps_dir(), target_id) {
+        // Partial download: clear its files too (only this app's own folders).
+        let steamapps = state.paths.steamapps_dir();
+        if let Some(dir) = install::manifest_installdir(&steamapps, target_id) {
+            if let Ok(p) = crate::util::paths::safe_join_relative(&steamapps.join("common"), &dir) {
+                let _ = fs::remove_dir_all(p);
+            }
+        }
+        for sub in ["downloading", "temp"] {
+            let _ = fs::remove_dir_all(steamapps.join(sub).join(target_id.to_string()));
+        }
         let _ = fs::remove_file(state.paths.appmanifest_path(target_id));
     }
 

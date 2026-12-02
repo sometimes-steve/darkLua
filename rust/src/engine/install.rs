@@ -595,6 +595,12 @@ fn parse_acf_appstate(content: &str) -> Option<(u32, u64, Option<String>, Option
     Some((flags, size, installdir, buildid))
 }
 
+/// Returns the `installdir` recorded in an app's appmanifest, if any.
+pub fn manifest_installdir(steamapps: &std::path::Path, appid: u32) -> Option<String> {
+    let content = std::fs::read_to_string(steamapps.join(format!("appmanifest_{appid}.acf"))).ok()?;
+    parse_acf_appstate(&content)?.2
+}
+
 /// Checks if an app is installed on disk (validating `installdir` against path traversal).
 pub fn is_game_installed<P: AsRef<Path>>(steamapps_dir: P, appid: u32) -> bool {
     let dir = steamapps_dir.as_ref();

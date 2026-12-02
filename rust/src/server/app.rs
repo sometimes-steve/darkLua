@@ -62,28 +62,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
 }
 
 fn spawn_background_daemons(state: Arc<AppState>) {
-    // 1. Adaptive Tab RPC + UI Injector task
-    let rpc_state = Arc::clone(&state);
-    tokio::spawn(async move {
-        loop {
-            if cdp::is_cdp_available(Duration::from_millis(100)).await {
-                let _ = steamhook::inject_and_drain_tabs(
-                    &rpc_state.http_client,
-                    &rpc_state.db,
-                    &rpc_state.paths,
-                    &rpc_state.queue,
-                    false,
-                )
-                .await;
-                tokio::time::sleep(Duration::from_millis(150)).await;
-            } else {
-                // Save CPU/battery when Steam CEF is not open
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
-        }
-    });
-
-    // 2. License sentinel + library sync + stale license guard + update watcher
+    // License sentinel + library sync + stale license guard + update watcher
     let sent_state = Arc::clone(&state);
     tokio::spawn(async move {
         let initial_auto_up = sent_state

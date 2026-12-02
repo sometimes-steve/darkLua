@@ -110,11 +110,9 @@
   .msg.ok { color: var(--lgreen); } .msg.bad { color: var(--lred); }
   .hidden { display: none !important; }
 
-  /* ---------- toast + scroller ---------- */
-  #toast { position: fixed; left: 50%; bottom: 58px; transform: translateX(-50%); z-index: 5; display: none; max-width: 80%;
+  /* ---------- toast ---------- */
+  #toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 5; display: none; max-width: 80%;
     background: var(--red); color: var(--white); border: 4px double var(--white); box-shadow: 8px 8px 0 var(--black); padding: 6px 16px; }
-  #scroller { position: fixed; left: 0; right: 0; bottom: 0; height: 46px; z-index: 4; display: block; width: 100%;
-    background: #000; border-top: 2px solid var(--dgray); }
   @media (max-width: 720px) { .logo { font-size: 9px; } .win { grid-template-columns: 1fr; } .win .ctl { grid-column: 1; padding: 8px 14px 0; } }
 </style>
 </head>
@@ -129,38 +127,31 @@
 ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝╚══════╝ ╚═════╝ ╚═╝  ╚═╝</pre>
 <canvas id="copper"></canvas>
 
-<!-- 01 INSTALL -->
-<section class="win" id="c-install">
-  <div class="bar"><span class="no">01</span><span class="ttl">Install</span><span class="shade">░▒▓</span></div>
-  <div class="desc" id="d-install">Copy darkLua to your user folder and add it to PATH. No admin rights needed.</div>
-  <div class="ctl"><span class="pill" id="p-install">…</span><button id="b-install">Install</button></div>
-</section>
-
-<!-- 02 HOOK -->
+<!-- 01 HOOK -->
 <section class="win" id="c-hook">
-  <div class="bar"><span class="no">02</span><span class="ttl">Steam hook</span><span class="shade">░▒▓</span></div>
-  <div class="desc">Turns on Steam's debug-port marker and the start-at-login launcher so the darkLua button can appear in Steam. Switch off to remove both.</div>
+  <div class="bar"><span class="no">01</span><span class="ttl">Steam hook</span><span class="shade">░▒▓</span></div>
+  <div class="desc">Turns on Steam's debug-port marker and the start-at-login launcher so darkLua can keep your library in sync. Switch off to remove both.</div>
   <div class="ctl"><span class="pill" id="p-hook">…</span>
     <label class="switch"><input type="checkbox" id="t-hook"><span class="slider"></span></label></div>
 </section>
 
-<!-- 03 BRIDGE -->
+<!-- 02 BRIDGE -->
 <section class="win" id="c-bridge">
-  <div class="bar"><span class="no">03</span><span class="ttl">Bridge</span><span class="shade">░▒▓</span></div>
+  <div class="bar"><span class="no">02</span><span class="ttl">Bridge</span><span class="shade">░▒▓</span></div>
   <div class="desc">The local background service on 127.0.0.1:6767 that adds games and runs downloads.</div>
   <div class="ctl"><span class="pill" id="p-bridge">…</span><button id="b-bridge">Open bridge</button></div>
 </section>
 
-<!-- 04 STEAM -->
+<!-- 03 STEAM -->
 <section class="win" id="c-steam">
-  <div class="bar"><span class="no">04</span><span class="ttl">Steam</span><span class="shade">░▒▓</span></div>
-  <div class="desc" id="d-steam">Starts Steam with the debug port so darkLua can add its button. A running Steam is closed cleanly first.</div>
+  <div class="bar"><span class="no">03</span><span class="ttl">Steam</span><span class="shade">░▒▓</span></div>
+  <div class="desc" id="d-steam">Starts Steam with the debug port so darkLua can sync your library. A running Steam is closed cleanly first.</div>
   <div class="ctl"><span class="pill" id="p-steam">…</span><button id="b-steam">Launch Steam</button></div>
 </section>
 
-<!-- 05 ADD -->
+<!-- 04 ADD -->
 <section class="win" id="c-add">
-  <div class="bar"><span class="no">05</span><span class="ttl">Add a game</span><span class="shade">░▒▓</span></div>
+  <div class="bar"><span class="no">04</span><span class="ttl">Add a game</span><span class="shade">░▒▓</span></div>
   <div class="desc">Search by name or type an AppID, pick the game, then add it. Needs the bridge running.</div>
   <div class="ctl"><span class="pill" id="p-add">no game selected</span><button id="b-add" disabled>Add game</button></div>
   <div class="extra">
@@ -170,9 +161,9 @@
   </div>
 </section>
 
-<!-- 06 DOWNLOAD -->
+<!-- 05 DOWNLOAD -->
 <section class="win" id="c-dl">
-  <div class="bar"><span class="no">06</span><span class="ttl">Download</span><span class="shade">░▒▓</span></div>
+  <div class="bar"><span class="no">05</span><span class="ttl">Download</span><span class="shade">░▒▓</span></div>
   <div class="desc" id="d-dl">Pulls the game files straight from Steam's CDN into your Steam library folder.</div>
   <div class="ctl"><span class="pill" id="p-dl">idle</span>
     <button id="b-dl" disabled>Download</button><button id="b-cancel" class="danger hidden">Cancel</button></div>
@@ -188,11 +179,16 @@
     <div class="msg" id="dl-msg"></div>
   </div>
 </section>
+<!-- 06 LIBRARY -->
+<section class="win" id="c-lib">
+  <div class="bar"><span class="no">06</span><span class="ttl">Library</span><span class="shade">░▒▓</span></div>
+  <div class="desc">Games added through darkLua. Remove one to take it out of your Steam library.</div>
+  <div class="ctl"><span class="pill" id="p-lib">…</span><button id="b-lib">Refresh</button></div>
+  <div class="extra"><div class="results" id="lib-list"></div></div>
+</section>
 <div class="sep">────────────────────────────────────────────────────────────────────────────────────────────────────────────────────</div>
-<div class="note" style="color:var(--dgray)">closing this window quits the panel :: the bridge keeps running until you press "close bridge"</div>
 </div>
 <div id="toast"></div>
-<canvas id="scroller"></canvas>
 
 <script>
 /* ======================= visual effects ======================= */
@@ -240,28 +236,6 @@ const VGA = ["#aa0000","#ff5555","#ffff55","#55ff55","#55ffff","#5555ff","#aa00a
   draw();
 })();
 
-/* sine scroller */
-(function () {
-  const c = document.getElementById("scroller"), x = c.getContext("2d");
-  const TXT = "   *** darkLua ***   INSTALL  >  HOOK  >  BRIDGE  >  STEAM  >  ADD  >  DOWNLOAD   ::   "
-    + "TYPE AN APPID OR A NAME, PICK THE GAME, HIT ADD, THEN DOWNLOAD   ::   RESPECT THE BITS   ***   ";
-  let off = 0, t = 0; const CW = 16;
-  function size() { c.width = c.clientWidth; c.height = 46; x.font = "bold 22px " + getComputedStyle(document.body).fontFamily; x.textBaseline = "middle"; }
-  addEventListener("resize", size); size();
-  function draw() {
-    const W = c.width; x.fillStyle = "#000"; x.fillRect(0, 0, W, c.height);
-    const total = TXT.length * CW;
-    for (let i = 0; i < TXT.length; i++) {
-      const px = ((i * CW - off) % total + total) % total - CW;
-      if (px < -CW || px > W) continue;
-      const y = 23 + Math.sin(t + i * 0.45) * 9;
-      x.fillStyle = "#222"; x.fillText(TXT[i], px + 2, y + 2);
-      x.fillStyle = VGA[(i + Math.floor(t * 2)) % VGA.length]; x.fillText(TXT[i], px, y);
-    }
-    if (!REDUCED) { off += 1.6; t += 0.07; requestAnimationFrame(draw); }
-  }
-  draw();
-})();
 
 /* ASCII progress bar: █ done, ▓▒ leading edge, ░ remaining */
 function setBar(frac) {
@@ -310,11 +284,6 @@ async function refresh() {
   if (!s.ok) return;
   S = s;
 
-  pill("p-install", s.installed ? "installed" : "not installed", s.installed ? "ok" : "warn");
-  $("b-install").textContent = s.installed ? "Reinstall" : "Install";
-  $("b-install").className = s.installed ? "secondary" : "";
-  $("b-install").disabled = !!busy.install;
-  card("c-install", s.installed, busy.install);
 
   $("t-hook").checked = !!s.hook_enabled; $("t-hook").disabled = !!busy.hook;
   pill("p-hook", s.hook_enabled ? "on" : "off", s.hook_enabled ? "ok" : "");
@@ -346,10 +315,6 @@ function updateAddButtons() {
 }
 
 /* ---------- actions ---------- */
-$("b-install").onclick = withBusy("install", $("b-install"), async () => {
-  const r = await api("/install", { method: "POST" });
-  toast(r.ok ? "Installed to " + r.path : "Install failed: " + r.error);
-});
 $("t-hook").onchange = async (e) => {
   const want = e.target.checked; busy.hook = true; e.target.disabled = true;
   const r = await api("/hook", { method: "POST", body: { enabled: want } });
@@ -403,7 +368,7 @@ $("b-add").onclick = async () => {
   const r = await api("/proxy/add", { method: "POST", body: { appid: selected.appid, name: selected.name } });
   busy.add = false;
   if (r.ok) { addedAppId = selected.appid; msg.className = "msg ok"; msg.textContent = r.message || "Added.";
-    pill("p-add", "added", "ok"); card("c-add", true); }
+    pill("p-add", "added", "ok"); card("c-add", true); loadLibrary(); }
   else { msg.className = "msg bad"; msg.textContent = r.error || "Add failed."; }
   updateAddButtons();
 };
@@ -448,11 +413,35 @@ async function pollQueue() {
   updateAddButtons();
 }
 
+/* library */
+async function loadLibrary() {
+  const box = $("lib-list");
+  if (!S.bridge_running) { pill("p-lib", "bridge offline", "warn"); box.innerHTML = ""; return; }
+  const r = await api("/proxy/library"); if (!r.games) return;
+  pill("p-lib", r.games.length + " game" + (r.games.length === 1 ? "" : "s"), "ok");
+  box.innerHTML = "";
+  r.games.forEach((g) => {
+    const row = document.createElement("div"); row.className = "hit";
+    const img = document.createElement("img"); img.alt = "";
+    if (g.cover) img.src = g.cover; else img.style.visibility = "hidden";
+    img.onerror = () => (img.style.visibility = "hidden");
+    const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = g.name + (g.installed ? "" : " (not installed)");
+    const id = document.createElement("span"); id.className = "id"; id.textContent = g.appid;
+    const rm = document.createElement("button"); rm.className = "danger"; rm.textContent = "Remove";
+    rm.onclick = async (e) => { e.stopPropagation(); rm.disabled = true;
+      const x = await api("/proxy/remove", { method: "POST", body: { appid: g.appid } });
+      if (x.error) toast(x.error); await loadLibrary(); };
+    row.append(img, nm, id, rm); box.appendChild(row);
+  });
+}
+$("b-lib").onclick = loadLibrary;
+
 async function loop() {
-  await refresh(); await pollQueue();
+  await refresh(); await pollQueue(); if (S.bridge_running !== loop.br) { loop.br = S.bridge_running; loadLibrary(); }
   setTimeout(loop, 1500);
 }
 setBar(0);
+window.addEventListener("pagehide", () => { if (TOKEN) try { fetch("/api/closing", { method: "POST", keepalive: true, headers: { "x-gui-token": TOKEN } }); } catch (_) {} });
 if (TOKEN) loop();
 </script>
 </body>

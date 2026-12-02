@@ -32,6 +32,7 @@ use crate::server::cdp;
 use crate::util::paths::DarkLuaPaths;
 
 const PAGE: &str = include_str!("gui.html");
+const CLOSING_PAGE: &str = include_str!("closing.html");
 const BRIDGE_PORT: u16 = 6767;
 
 /// Bridge endpoints the GUI may call (everything else is refused).
@@ -46,6 +47,8 @@ struct GuiState {
     http: reqwest::Client,
     /// Unix seconds of the last authenticated page call (0 = page never connected).
     last_seen: AtomicI64,
+    /// Set once the close sequence has started (so the idle watchdog does not race it).
+    closing: std::sync::atomic::AtomicBool,
 }
 
 fn now_secs() -> i64 {
@@ -100,6 +103,43 @@ async fn guard(State(st): State<Arc<GuiState>>, req: Request, next: Next) -> Res
     next.run(req).await
 }
 
+async fn closing_page() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        CLOSING_PAGE,
+    )
+}
+
+/// Called by the page when it is unloading. If no page comes back within a few seconds (i.e. it
+/// was closed, not reloaded), shows a small "shutting down" window that turns everything off.
+async fn api_closing(State(st): State<Arc<GuiState>>) -> impl IntoResponse {
+    if !st.closing.swap(true, Ordering::Relaxed) {
+        tokio::spawn(async move {
+            let t0 = now_secs();
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            if st.last_seen.load(Ordering::Relaxed) > t0 {
+                st.closing.store(false, Ordering::Relaxed); // page reloaded and is back
+                return;
+            }
+            let url = format!("http://127.0.0.1:{}/closing#{}", st.port, st.gui_token);
+            open_window(&url, "460,230");
+        });
+    }
+    Json(json!({ "ok": true }))
+}
+
+async fn api_quit() -> impl IntoResponse {
+    tokio::spawn(async {
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        std::process::exit(0);
+    });
+    Json(json!({ "ok": true }))
+}
+
 async fn page() -> impl IntoResponse {
     (
         [
@@ -147,50 +187,6 @@ async fn api_state(State(st): State<Arc<GuiState>>) -> impl IntoResponse {
         "steam_running": steam_running,
         "cdp_active": cdp::is_cdp_available(Duration::from_millis(600)).await,
     }))
-}
-
-/// Copies this executable into `%APPDATA%\darkLua\bin` and adds that folder to the user PATH.
-async fn api_install(State(st): State<Arc<GuiState>>) -> impl IntoResponse {
-    let paths = st.paths.clone();
-    let res = tokio::task::spawn_blocking(move || -> Result<String, String> {
-        let dest = paths.installed_binary();
-        let me = std::env::current_exe().map_err(|e| e.to_string())?;
-        // The CLI (`darklua.exe`) is what gets installed; the GUI launcher may be running
-        // from the same folder, so look for the CLI next to it.
-        let cli_src = me.with_file_name("darklua.exe");
-        let src = if cli_src.is_file() { cli_src } else { me.clone() };
-        let dir = dest.parent().map(PathBuf::from).unwrap_or_default();
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        if src != dest {
-            std::fs::copy(&src, &dest).map_err(|e| {
-                format!("could not copy binary (is the bridge using it? close it first): {e}")
-            })?;
-        }
-        // Install the GUI launcher alongside it when it is available.
-        let gui_src = me.with_file_name("darklua-gui.exe");
-        let gui_dest = dir.join("darklua-gui.exe");
-        if gui_src.is_file() && gui_src != gui_dest {
-            let _ = std::fs::copy(&gui_src, &gui_dest);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            let script = "$d=$env:DARKLUA_BIN_DIR; $p=[Environment]::GetEnvironmentVariable('Path','User'); \
-                if (($p -split ';') -notcontains $d) { [Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';' + $d), 'User') }";
-            let _ = std::process::Command::new("powershell.exe")
-                .args(["-NoProfile", "-Command", script])
-                .env("DARKLUA_BIN_DIR", &dir)
-                .creation_flags(0x0800_0000)
-                .status();
-        }
-        Ok(dest.to_string_lossy().into_owned())
-    })
-    .await;
-    match res {
-        Ok(Ok(path)) => Json(json!({ "ok": true, "path": path })).into_response(),
-        Ok(Err(e)) => err(StatusCode::INTERNAL_SERVER_ERROR, &e),
-        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
-    }
 }
 
 async fn api_hook(State(st): State<Arc<GuiState>>, Json(req): Json<HookReq>) -> impl IntoResponse {
@@ -339,7 +335,7 @@ async fn api_proxy(
     }
 }
 
-fn open_window(url: &str) {
+fn open_window(url: &str, size: &str) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -352,7 +348,7 @@ fn open_window(url: &str) {
             if edge.is_file()
                 && std::process::Command::new(&edge)
                     .arg(format!("--app={url}"))
-                    .arg("--window-size=1000,860")
+                    .arg(format!("--window-size={size}"))
                     .spawn()
                     .is_ok()
             {
@@ -386,13 +382,16 @@ pub async fn run_gui(
         port,
         http: reqwest::Client::builder().timeout(Duration::from_secs(30)).build()?,
         last_seen: AtomicI64::new(0),
+        closing: std::sync::atomic::AtomicBool::new(false),
     });
 
     let app = Router::new()
         .route("/", get(page))
         .route("/favicon.png", get(favicon))
+        .route("/closing", get(closing_page))
+        .route("/api/closing", post(api_closing))
+        .route("/api/quit", post(api_quit))
         .route("/api/state", get(api_state))
-        .route("/api/install", post(api_install))
         .route("/api/hook", post(api_hook))
         .route("/api/bridge", post(api_bridge))
         .route("/api/steam", post(api_steam))
@@ -407,15 +406,29 @@ pub async fn run_gui(
     let url = format!("http://127.0.0.1:{port}/#{gui_token}");
     println!("darkLua GUI running at http://127.0.0.1:{port}/ (close this window or press Ctrl+C to quit)");
     if open {
-        open_window(&url);
-        // Quit when the window is closed: the page polls every ~1.5s, so 20s of silence after
-        // it first connected means it is gone.
+        // Off by default: start every session with the bridge stopped and the hook removed.
+        let p = st_paths_for_reset(&state);
+        let _ = tokio::task::spawn_blocking(move || {
+            stop_bridge();
+            steamhook::disable_hook(&p);
+        })
+        .await;
+        open_window(&url, "1000,860");
+        // Quit when the window is closed: the page polls every ~1.5s (a minimized window may be
+        // throttled to once a minute), so 90s of silence after it first connected means it is
+        // gone. On quit, stop the bridge and remove the Steam hook.
         let watch = Arc::clone(&state);
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 let seen = watch.last_seen.load(Ordering::Relaxed);
-                if seen != 0 && now_secs() - seen > 20 {
+                if seen != 0 && now_secs() - seen > 90 && !watch.closing.load(Ordering::Relaxed) {
+                    let paths = watch.paths.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        stop_bridge();
+                        steamhook::disable_hook(&paths);
+                    })
+                    .await;
                     std::process::exit(0);
                 }
             }
@@ -436,4 +449,8 @@ pub async fn run_gui(
     }
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+fn st_paths_for_reset(st: &Arc<GuiState>) -> DarkLuaPaths {
+    st.paths.clone()
 }
