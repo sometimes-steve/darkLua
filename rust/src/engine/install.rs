@@ -554,6 +554,87 @@ pub fn update_check(
     }
 }
 
+/// A Steam account known to this PC (from `loginusers.vdf`).
+#[derive(Debug, Clone)]
+pub struct SteamAccount {
+    pub id: String,
+    pub account_name: String,
+    pub persona_name: String,
+    pub timestamp: i64,
+}
+
+/// Lists every account in `loginusers.vdf`, most recently signed-in first.
+pub fn list_accounts(loginusers_path: &Path) -> Vec<SteamAccount> {
+    let Ok(txt) = fs::read_to_string(loginusers_path) else {
+        return Vec::new();
+    };
+    let Ok(kv) = KeyValues::parse(&txt) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (root_key, root) in &kv.root {
+        if !root_key.eq_ignore_ascii_case("users") {
+            continue;
+        }
+        for (id, user) in root.as_section().unwrap_or(&[]) {
+            if id.len() != 17 || !id.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            out.push(SteamAccount {
+                id: id.clone(),
+                account_name: user.get_str("AccountName").unwrap_or("").to_string(),
+                persona_name: user.get_str("PersonaName").unwrap_or("").to_string(),
+                timestamp: user.get_str("timestamp").and_then(|t| t.parse().ok()).unwrap_or(0),
+            });
+        }
+    }
+    out.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+    out
+}
+
+/// Accounts the user marked "never use" (`blocked_accounts.txt`, one SteamID64 per line).
+pub fn blocked_accounts(paths: &DarkLuaPaths) -> Vec<String> {
+    fs::read_to_string(paths.support_dir().join("blocked_accounts.txt"))
+        .map(|t| t.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect())
+        .unwrap_or_default()
+}
+
+pub fn set_account_blocked(paths: &DarkLuaPaths, id: &str, blocked: bool) -> std::io::Result<()> {
+    let mut list = blocked_accounts(paths);
+    list.retain(|x| x != id);
+    if blocked {
+        list.push(id.to_string());
+    }
+    fs::create_dir_all(paths.support_dir())?;
+    fs::write(paths.support_dir().join("blocked_accounts.txt"), list.join("
+"))
+}
+
+/// The account chosen in the app, if it still exists and is not blocked.
+pub fn chosen_account(paths: &DarkLuaPaths) -> Option<String> {
+    let id = fs::read_to_string(paths.support_dir().join("owner_account.txt")).ok()?;
+    let id = id.trim().to_string();
+    let blocked = blocked_accounts(paths);
+    list_accounts(&paths.loginusers_path())
+        .iter()
+        .any(|a| a.id == id && !blocked.contains(&a.id))
+        .then_some(id)
+}
+
+/// The account games are stamped with: the chosen one, else the most recent sign-in that is not
+/// blocked. Returns `"0"` when every account is blocked.
+pub fn owner_account(paths: &DarkLuaPaths) -> String {
+    if let Some(id) = chosen_account(paths) {
+        return id;
+    }
+    let blocked = blocked_accounts(paths);
+    list_accounts(&paths.loginusers_path())
+        .into_iter()
+        .find(|a| !blocked.contains(&a.id))
+        .map(|a| a.id)
+        .unwrap_or_else(|| "0".into())
+}
+
 /// Reads the most recently active SteamID64 from `loginusers.vdf`, or `"0"`.
 pub fn last_owner(loginusers_path: &Path) -> String {
     let Ok(txt) = fs::read_to_string(loginusers_path) else {
@@ -1003,7 +1084,7 @@ pub async fn fetch_app(
             let (Some(name), Some(installdir)) = (cfg.name, cfg.installdir) else {
                 return Err(InstallError::MissingAppManifest(appid));
             };
-            let owner = last_owner(&paths.loginusers_path());
+            let owner = owner_account(paths);
             create_appmanifest(
                 &steamapps_dir,
                 appid,

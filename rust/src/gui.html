@@ -93,9 +93,14 @@
   input[type=text]:focus { border-color: var(--lcyan); }
   .results { margin-top: 8px; background: var(--black); border: 2px solid var(--gray); max-height: 240px; overflow: auto; }
   .results:empty { display: none; }
+  .srcs { margin-top: 8px; color: var(--gray); }
+  .srcs:empty { display: none; }
+  .src { display: flex; justify-content: space-between; align-items: center; padding: 1px 4px; }
   .hit { display: flex; align-items: center; gap: 10px; padding: 2px 8px; cursor: pointer; color: var(--gray); }
   .hit:hover { background: var(--cyan); color: var(--black); }
   .hit.sel { background: var(--lgreen); color: var(--black); }
+  .hit.blocked { opacity: 0.55; cursor: not-allowed; }
+  .hit.blocked .nm { text-decoration: line-through; }
   .hit.sel .nm::before { content: "\25BA "; }
   .hit img { width: 74px; height: 35px; object-fit: cover; image-rendering: pixelated; border: 1px solid var(--dgray); background: #000; }
   .hit .nm { flex: 1; } .hit .id { opacity: .75; }
@@ -149,21 +154,30 @@
   <div class="ctl"><span class="pill" id="p-steam">…</span><button id="b-steam">Launch Steam</button></div>
 </section>
 
-<!-- 04 ADD -->
+<!-- 04 ACCOUNT -->
+<section class="win" id="c-acct">
+  <div class="bar"><span class="no">04</span><span class="ttl">Account</span><span class="shade">░▒▓</span></div>
+  <div class="desc">The Steam account added games are stamped with (shown as owner in Steam). Click one to use it. Switch on the toggle to block an account so it is never used.</div>
+  <div class="ctl"><span class="pill" id="p-acct">…</span><button id="b-acct">Refresh</button></div>
+  <div class="extra"><div class="results" id="acct-list"></div></div>
+</section>
+
+<!-- 05 ADD -->
 <section class="win" id="c-add">
-  <div class="bar"><span class="no">04</span><span class="ttl">Add a game</span><span class="shade">░▒▓</span></div>
+  <div class="bar"><span class="no">05</span><span class="ttl">Add a game</span><span class="shade">░▒▓</span></div>
   <div class="desc">Search by name or type an AppID, pick the game, then add it. Needs the bridge running.</div>
   <div class="ctl"><span class="pill" id="p-add">no game selected</span><button id="b-add" disabled>Add game</button></div>
   <div class="extra">
     <input type="text" id="q" placeholder="search steam games... (e.g. portal 2, or 620)" autocomplete="off" spellcheck="false">
     <div class="results" id="results"></div>
+    <div class="srcs" id="srcs"></div>
     <div class="msg" id="add-msg"></div>
   </div>
 </section>
 
-<!-- 05 DOWNLOAD -->
+<!-- 06 DOWNLOAD -->
 <section class="win" id="c-dl">
-  <div class="bar"><span class="no">05</span><span class="ttl">Download</span><span class="shade">░▒▓</span></div>
+  <div class="bar"><span class="no">06</span><span class="ttl">Download</span><span class="shade">░▒▓</span></div>
   <div class="desc" id="d-dl">Pulls the game files straight from Steam's CDN into your Steam library folder.</div>
   <div class="ctl"><span class="pill" id="p-dl">idle</span>
     <button id="b-dl" disabled>Download</button><button id="b-cancel" class="danger hidden">Cancel</button></div>
@@ -179,9 +193,9 @@
     <div class="msg" id="dl-msg"></div>
   </div>
 </section>
-<!-- 06 LIBRARY -->
+<!-- 07 LIBRARY -->
 <section class="win" id="c-lib">
-  <div class="bar"><span class="no">06</span><span class="ttl">Library</span><span class="shade">░▒▓</span></div>
+  <div class="bar"><span class="no">07</span><span class="ttl">Library</span><span class="shade">░▒▓</span></div>
   <div class="desc">Games added through darkLua. Remove one to take it out of your Steam library.</div>
   <div class="ctl"><span class="pill" id="p-lib">…</span><button id="b-lib">Refresh</button></div>
   <div class="extra"><div class="results" id="lib-list"></div></div>
@@ -357,7 +371,7 @@ function renderHits(hits) {
     const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = h.name;
     const id = document.createElement("span"); id.className = "id"; id.textContent = h.appid;
     row.append(img, nm, id);
-    row.onclick = () => { selected = { appid: h.appid, name: h.name }; pill("p-add", h.name, "");
+    row.onclick = () => { selected = { appid: h.appid, name: h.name }; pill("p-add", h.name, ""); checkSources(h.appid);
       $("add-msg").textContent = ""; renderHits(hits); updateAddButtons(); };
     box.appendChild(row);
   });
@@ -372,6 +386,26 @@ $("b-add").onclick = async () => {
   else { msg.className = "msg bad"; msg.textContent = r.error || "Add failed."; }
   updateAddButtons();
 };
+
+/* sources being checked for the selected game */
+let srcSeq = 0;
+async function checkSources(appid) {
+  const box = $("srcs"), seq = ++srcSeq;
+  if (!S.bridge_running) { box.textContent = "sources: start the bridge to check them"; return; }
+  box.textContent = "checking sources: Sushi, Ryuu, Hubcap, Morrenus ...";
+  const r = await api("/proxy/check-sources/" + appid);
+  if (seq !== srcSeq) return;
+  if (!r.sources) { box.textContent = "sources: " + (r.error || "check failed"); return; }
+  box.innerHTML = "";
+  r.sources.forEach((s) => {
+    const row = document.createElement("div"); row.className = "src";
+    const st = s.available ? "found" : (s.needs_key && !s.configured) ? "needs key" : "not found";
+    const cls = s.available ? "ok" : (s.needs_key && !s.configured) ? "warn" : "bad";
+    const nm = document.createElement("span"); nm.textContent = (s.available ? "[x] " : "[ ] ") + s.display_name;
+    const v = document.createElement("span"); v.className = "pill " + cls; v.textContent = st;
+    row.append(nm, v); box.appendChild(row);
+  });
+}
 
 /* download + progress */
 let Q = {};
@@ -412,6 +446,33 @@ async function pollQueue() {
   }
   updateAddButtons();
 }
+
+
+/* account */
+async function loadAccounts() {
+  const r = await api("/accounts"); if (!r.accounts) return;
+  const box = $("acct-list"); box.innerHTML = "";
+  const act = r.accounts.find((a) => a.id === r.active);
+  pill("p-acct", act ? (act.persona || act.account) : "all blocked", act ? "ok" : "bad");
+  r.accounts.forEach((a) => {
+    const row = document.createElement("div");
+    row.className = "hit" + (a.id === r.active ? " sel" : "") + (a.blocked ? " blocked" : "");
+    const nm = document.createElement("span"); nm.className = "nm";
+    nm.textContent = (a.persona || a.account) + (a.account && a.persona !== a.account ? " (" + a.account + ")" : "");
+    const idEl = document.createElement("span"); idEl.className = "id"; idEl.textContent = a.id;
+    const lab = document.createElement("label"); lab.className = "switch"; lab.title = "Never use this account";
+    const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = a.blocked;
+    const sl = document.createElement("span"); sl.className = "slider"; lab.append(cb, sl);
+    lab.onclick = (e) => e.stopPropagation();
+    cb.onchange = async () => { await api("/account-block", { method: "POST", body: { id: a.id, blocked: cb.checked } }); loadAccounts(); };
+    const tag = document.createElement("span"); tag.className = "id"; tag.textContent = "never use";
+    row.append(nm, idEl, tag, lab);
+    row.onclick = async () => { if (a.blocked) return; await api("/account", { method: "POST", body: { id: a.id } }); loadAccounts(); };
+    box.appendChild(row);
+  });
+}
+$("b-acct").onclick = loadAccounts;
+loadAccounts();
 
 /* library */
 async function loadLibrary() {

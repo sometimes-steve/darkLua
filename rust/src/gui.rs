@@ -26,7 +26,7 @@ use serde::Deserialize;
 use serde_json::json;
 use subtle::ConstantTimeEq;
 
-use crate::engine::{agent, steamhook};
+use crate::engine::{agent, install, steamhook};
 use crate::server::auth::get_or_create_token;
 use crate::server::cdp;
 use crate::util::paths::DarkLuaPaths;
@@ -37,7 +37,7 @@ const BRIDGE_PORT: u16 = 6767;
 
 /// Bridge endpoints the GUI may call (everything else is refused).
 const PROXY_ALLOW: &[&str] = &[
-    "health", "search", "add", "install", "queue", "cancel", "remove", "library", "status",
+    "health", "search", "check-sources", "add", "install", "queue", "cancel", "remove", "library", "status",
 ];
 
 struct GuiState {
@@ -187,6 +187,57 @@ async fn api_state(State(st): State<Arc<GuiState>>) -> impl IntoResponse {
         "steam_running": steam_running,
         "cdp_active": cdp::is_cdp_available(Duration::from_millis(600)).await,
     }))
+}
+
+#[derive(Deserialize)]
+struct AccountReq {
+    id: String,
+}
+#[derive(Deserialize)]
+struct BlockReq {
+    id: String,
+    blocked: bool,
+}
+
+async fn api_accounts(State(st): State<Arc<GuiState>>) -> impl IntoResponse {
+    let paths = st.paths.clone();
+    let out = tokio::task::spawn_blocking(move || {
+        let accounts = install::list_accounts(&paths.loginusers_path());
+        let blocked = install::blocked_accounts(&paths);
+        let active = install::owner_account(&paths);
+        json!({
+            "ok": true,
+            "active": active,
+            "accounts": accounts.iter().map(|a| json!({
+                "id": a.id, "account": a.account_name, "persona": a.persona_name,
+                "blocked": blocked.contains(&a.id),
+            })).collect::<Vec<_>>(),
+        })
+    })
+    .await
+    .unwrap_or_else(|e| json!({ "ok": false, "error": e.to_string() }));
+    Json(out)
+}
+
+async fn api_account(State(st): State<Arc<GuiState>>, Json(req): Json<AccountReq>) -> impl IntoResponse {
+    if install::blocked_accounts(&st.paths).contains(&req.id) {
+        return err(StatusCode::BAD_REQUEST, "that account is blocked");
+    }
+    if !install::list_accounts(&st.paths.loginusers_path()).iter().any(|a| a.id == req.id) {
+        return err(StatusCode::BAD_REQUEST, "unknown account");
+    }
+    let _ = std::fs::create_dir_all(st.paths.support_dir());
+    match std::fs::write(st.paths.support_dir().join("owner_account.txt"), &req.id) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+async fn api_account_block(State(st): State<Arc<GuiState>>, Json(req): Json<BlockReq>) -> impl IntoResponse {
+    match install::set_account_blocked(&st.paths, &req.id, req.blocked) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
 }
 
 async fn api_hook(State(st): State<Arc<GuiState>>, Json(req): Json<HookReq>) -> impl IntoResponse {
@@ -392,6 +443,9 @@ pub async fn run_gui(
         .route("/api/closing", post(api_closing))
         .route("/api/quit", post(api_quit))
         .route("/api/state", get(api_state))
+        .route("/api/accounts", get(api_accounts))
+        .route("/api/account", post(api_account))
+        .route("/api/account-block", post(api_account_block))
         .route("/api/hook", post(api_hook))
         .route("/api/bridge", post(api_bridge))
         .route("/api/steam", post(api_steam))
