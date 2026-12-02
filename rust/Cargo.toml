@@ -3,7 +3,7 @@ name = "darklua"
 version = "2.0.0"
 edition = "2021"
 description = "Native Rust Steam manager for Windows (CLI, bridge daemon and control panel)"
-authors = ["DarkLua Contributors"]
+authors = ["darkLua Contributors"]
 
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }

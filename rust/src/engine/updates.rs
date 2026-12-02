@@ -616,7 +616,7 @@ pub async fn background_tick(
                     "has_update": true,
                     "attempts": attempts,
                     "next_try_at": now + RETRY_INTERVAL_SECS,
-                    "message": format!("Update to build {latest} is not yet available on sources: DarkLua will retry automatically."),
+                    "message": format!("Update to build {latest} is not yet available on sources: darkLua will retry automatically."),
                 }),
             );
             continue;

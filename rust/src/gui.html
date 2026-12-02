@@ -3,167 +3,287 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DarkLua Control Panel</title>
+<title>darkLua // Control Panel</title>
 <style>
+  /* ---------- VGA 16-colour palette ---------- */
   :root {
-    --bg: #11151c; --panel: #1a2029; --panel2: #202835; --line: #2b3545;
-    --text: #e6ebf2; --muted: #8b97a9; --accent: #38bdf8; --ok: #34d399;
-    --warn: #fbbf24; --bad: #f87171;
+    --black: #000000;   --blue: #0000aa;     --green: #00aa00;  --cyan: #00aaaa;
+    --red: #aa0000;     --magenta: #aa00aa;  --brown: #aa5500;  --gray: #aaaaaa;
+    --dgray: #555555;   --lblue: #5555ff;    --lgreen: #55ff55; --lcyan: #55ffff;
+    --lred: #ff5555;    --lmagenta: #ff55ff; --yellow: #ffff55; --white: #ffffff;
+    --shadow: #1c1c1c;
+    --mono: "Perfect DOS VGA 437", "Px437 IBM VGA 8x16", "Cascadia Mono", "Consolas", "Lucida Console", monospace;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text);
-    font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
-  header { padding: 18px 24px; border-bottom: 1px solid var(--line); display: flex;
-    align-items: center; gap: 12px; }
-  header h1 { font-size: 18px; margin: 0; font-weight: 600; }
-  header .ver { color: var(--muted); font-size: 12px; }
-  header .spacer { flex: 1; }
-  main { max-width: 860px; margin: 0 auto; padding: 18px 24px 40px; display: grid; gap: 12px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
-    padding: 14px 16px; display: grid; grid-template-columns: 34px 1fr auto; gap: 4px 14px;
-    align-items: center; }
-  .num { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
-    background: var(--panel2); color: var(--muted); font-weight: 600; border: 1px solid var(--line); }
-  .card.done .num { background: rgba(52,211,153,.15); color: var(--ok); border-color: var(--ok); }
-  .card.busy .num { color: var(--warn); border-color: var(--warn); }
-  .title { font-weight: 600; }
-  .desc { color: var(--muted); font-size: 12.5px; grid-column: 2; }
-  .actions { grid-row: 1 / span 2; grid-column: 3; display: flex; align-items: center; gap: 8px; }
-  .extra { grid-column: 1 / -1; margin-top: 8px; }
-  button { background: var(--accent); color: #04141f; border: 0; border-radius: 8px;
-    padding: 8px 14px; font-weight: 600; cursor: pointer; font-size: 13px; }
-  button.secondary { background: var(--panel2); color: var(--text); border: 1px solid var(--line); }
-  button.danger { background: transparent; color: var(--bad); border: 1px solid var(--bad); }
-  button:disabled { opacity: .45; cursor: not-allowed; }
-  .pill { font-size: 11.5px; padding: 3px 9px; border-radius: 999px; background: var(--panel2);
-    color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
-  .pill.ok { color: var(--ok); border-color: var(--ok); }
-  .pill.warn { color: var(--warn); border-color: var(--warn); }
-  .pill.bad { color: var(--bad); border-color: var(--bad); }
-  /* toggle */
-  .switch { position: relative; width: 46px; height: 26px; }
-  .switch input { opacity: 0; width: 0; height: 0; }
-  .slider { position: absolute; inset: 0; background: var(--panel2); border: 1px solid var(--line);
-    border-radius: 999px; cursor: pointer; transition: .15s; }
-  .slider::before { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px;
-    background: var(--muted); border-radius: 50%; transition: .15s; }
-  .switch input:checked + .slider { background: rgba(56,189,248,.25); border-color: var(--accent); }
-  .switch input:checked + .slider::before { transform: translateX(20px); background: var(--accent); }
-  .switch input:disabled + .slider { opacity: .5; cursor: not-allowed; }
-  input[type=text] { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line);
-    border-radius: 8px; padding: 9px 12px; font-size: 14px; outline: none; }
-  input[type=text]:focus { border-color: var(--accent); }
-  .results { margin-top: 8px; display: grid; gap: 6px; max-height: 230px; overflow: auto; }
-  .hit { display: flex; align-items: center; gap: 10px; background: var(--panel2);
-    border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
-  .hit:hover { border-color: var(--accent); }
-  .hit.sel { border-color: var(--ok); }
-  .hit img { width: 92px; height: 43px; object-fit: cover; border-radius: 4px; background: #000; }
-  .hit .nm { flex: 1; }
-  .hit .id { color: var(--muted); font-size: 12px; }
-  .bar { height: 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
-  .bar > i { display: block; height: 100%; width: 0; background: linear-gradient(90deg,#0ea5e9,#38bdf8);
-    transition: width .4s; }
-  .stats { display: flex; gap: 18px; flex-wrap: wrap; color: var(--muted); font-size: 12.5px; margin-top: 8px; }
-  .stats b { color: var(--text); font-weight: 600; }
-  .note { color: var(--muted); font-size: 12px; margin-top: 6px; }
-  .msg { margin-top: 8px; font-size: 12.5px; }
-  .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
-  #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--panel2);
-    border: 1px solid var(--line); padding: 10px 16px; border-radius: 10px; display: none; max-width: 80%; }
+  html, body { margin: 0; background: var(--black); }
+  body {
+    color: var(--gray); font: 15px/1.35 var(--mono); letter-spacing: 0;
+    -webkit-font-smoothing: none; font-smooth: never; min-height: 100vh;
+  }
+  #stars { position: fixed; inset: 0; z-index: 0; width: 100%; height: 100%; }
+  .wrap { position: relative; z-index: 1; max-width: 940px; margin: 0 auto; padding: 12px 18px 70px; }
+  ::selection { background: var(--lcyan); color: var(--black); }
+
+  /* ---------- header: logo + copper bars ---------- */
+  .logo {
+    margin: 4px 0 0; font: 13px/1.0 var(--mono); white-space: pre; overflow: hidden;
+    background: linear-gradient(180deg, #ffffff 0%, #55ffff 38%, #5555ff 72%, #0000aa 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    text-shadow: none; text-align: center; letter-spacing: 0;
+  }
+  .tagline { text-align: center; color: var(--dgray); margin: 6px 0 2px; white-space: nowrap; overflow: hidden; }
+  .tagline b { color: var(--lcyan); font-weight: normal; }
+  .tagline i { color: var(--yellow); font-style: normal; }
+  #copper { display: block; width: 100%; height: 26px; margin: 4px 0 14px; image-rendering: pixelated; }
+  .sep { color: var(--dgray); overflow: hidden; white-space: nowrap; margin: 0 0 12px; }
+  .status { display: flex; justify-content: space-between; gap: 12px; color: var(--dgray); margin-bottom: 10px; }
+  .status .v { color: var(--lcyan); }
+
+  /* ---------- windows ---------- */
+  .win {
+    position: relative; margin: 0 8px 18px 0; padding: 0 0 8px; background: var(--blue);
+    border: 4px double var(--gray); box-shadow: 8px 8px 0 var(--shadow);
+    display: grid; grid-template-columns: 1fr auto; column-gap: 14px; align-items: center;
+  }
+  .win.done { border-color: var(--lgreen); }
+  .win.busy { border-color: var(--yellow); }
+  .win .bar {
+    grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 1px 8px;
+    background: var(--gray); color: var(--black); margin: 0 0 8px;
+  }
+  .win.done .bar { background: var(--lgreen); }
+  .win.busy .bar { background: var(--yellow); }
+  .bar .no { background: var(--black); color: var(--lcyan); padding: 0 6px; }
+  .bar .ttl { flex: 1; text-transform: uppercase; letter-spacing: 1px; }
+  .bar .shade { color: var(--dgray); letter-spacing: -1px; }
+  .win .desc { color: var(--white); padding: 0 8px 0 14px; grid-column: 1; opacity: .92; }
+  .win .ctl { grid-column: 2; padding-right: 12px; display: flex; align-items: center; gap: 10px; }
+  .win .extra { grid-column: 1 / -1; padding: 8px 14px 4px; }
+
+  /* ---------- pills, buttons, toggle ---------- */
+  .pill { color: var(--gray); white-space: nowrap; }
+  .pill::before { content: "[ "; color: var(--dgray); } .pill::after { content: " ]"; color: var(--dgray); }
+  .pill.ok { color: var(--lgreen); } .pill.warn { color: var(--yellow); } .pill.bad { color: var(--lred); }
+  button {
+    font: inherit; color: var(--black); background: var(--gray); border: 0; padding: 2px 12px; cursor: pointer;
+    box-shadow: 4px 4px 0 var(--black); text-transform: uppercase; letter-spacing: 1px;
+  }
+  button::first-letter { color: var(--red); }
+  button:hover:not(:disabled) { background: var(--lcyan); }
+  button:active:not(:disabled) { transform: translate(3px, 3px); box-shadow: 1px 1px 0 var(--black); }
+  button.secondary { background: var(--cyan); }
+  button.danger { background: var(--lred); }
+  button:disabled { background: var(--dgray); color: var(--gray); box-shadow: none; cursor: not-allowed; }
+  .switch { position: relative; display: inline-block; cursor: pointer; }
+  .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+  .switch .slider { display: inline-block; padding: 2px 10px; background: var(--gray); color: var(--black);
+    box-shadow: 4px 4px 0 var(--black); letter-spacing: 1px; }
+  .switch .slider::before { content: "OFF"; }
+  .switch input:checked + .slider { background: var(--lgreen); }
+  .switch input:checked + .slider::before { content: "ON "; }
+  .switch input:disabled + .slider { opacity: .55; }
+
+  /* ---------- search / menu ---------- */
+  input[type=text] {
+    width: 100%; font: inherit; color: var(--yellow); background: var(--black); border: 2px solid var(--gray);
+    padding: 4px 10px; outline: none; caret-color: var(--lgreen);
+  }
+  input[type=text]::placeholder { color: var(--dgray); }
+  input[type=text]:focus { border-color: var(--lcyan); }
+  .results { margin-top: 8px; background: var(--black); border: 2px solid var(--gray); max-height: 240px; overflow: auto; }
+  .results:empty { display: none; }
+  .hit { display: flex; align-items: center; gap: 10px; padding: 2px 8px; cursor: pointer; color: var(--gray); }
+  .hit:hover { background: var(--cyan); color: var(--black); }
+  .hit.sel { background: var(--lgreen); color: var(--black); }
+  .hit.sel .nm::before { content: "\25BA "; }
+  .hit img { width: 74px; height: 35px; object-fit: cover; image-rendering: pixelated; border: 1px solid var(--dgray); background: #000; }
+  .hit .nm { flex: 1; } .hit .id { opacity: .75; }
+  .note { color: var(--gray); padding: 4px 8px; }
+
+  /* ---------- progress ---------- */
+  .asciibar { color: var(--lcyan); white-space: pre; overflow: hidden; background: var(--black); padding: 3px 8px;
+    border: 2px solid var(--gray); letter-spacing: 0; }
+  .stats { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 8px; color: var(--gray); }
+  .stats b { color: var(--yellow); font-weight: normal; }
+  .msg { margin-top: 8px; color: var(--white); min-height: 1.3em; }
+  .msg.ok { color: var(--lgreen); } .msg.bad { color: var(--lred); }
   .hidden { display: none !important; }
+
+  /* ---------- toast + scroller ---------- */
+  #toast { position: fixed; left: 50%; bottom: 58px; transform: translateX(-50%); z-index: 5; display: none; max-width: 80%;
+    background: var(--red); color: var(--white); border: 4px double var(--white); box-shadow: 8px 8px 0 var(--black); padding: 6px 16px; }
+  #scroller { position: fixed; left: 0; right: 0; bottom: 0; height: 46px; z-index: 4; display: block; width: 100%;
+    background: #000; border-top: 2px solid var(--dgray); }
+  @media (max-width: 720px) { .logo { font-size: 9px; } .win { grid-template-columns: 1fr; } .win .ctl { grid-column: 1; padding: 8px 14px 0; } }
 </style>
 </head>
 <body>
-<header>
-  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2"><path d="M4 7l8-4 8 4v10l-8 4-8-4z"/><path d="M4 7l8 4 8-4M12 11v10"/></svg>
-  <h1>DarkLua Control Panel</h1>
-  <span class="ver" id="ver"></span>
-  <span class="spacer"></span>
-  <span class="pill" id="conn">connecting…</span>
-</header>
+<canvas id="stars"></canvas>
+<div class="wrap">
+<pre class="logo" aria-label="darkLua">██████╗  █████╗ ██████╗ ██╗  ██╗██╗     ██╗   ██╗ █████╗
+██╔══██╗██╔══██╗██╔══██╗██║ ██╔╝██║     ██║   ██║██╔══██╗
+██║  ██║███████║██████╔╝█████╔╝ ██║     ██║   ██║███████║
+██║  ██║██╔══██║██╔══██╗██╔═██╗ ██║     ██║   ██║██╔══██║
+██████╔╝██║  ██║██║  ██║██║  ██╗███████╗╚██████╔╝██║  ██║
+╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝╚══════╝ ╚═════╝ ╚═╝  ╚═╝</pre>
+<div class="tagline">░▒▓█ <b>STEAM LIBRARY MANAGER</b> :: <i>WINDOWS EDITION</i> :: <b>CONTROL PANEL</b> █▓▒░</div>
+<canvas id="copper"></canvas>
+<div class="status"><span>SYS: <span class="v" id="ver">v?</span></span><span>LINK: <span class="pill" id="conn">connecting</span></span></div>
 
-<main>
-  <!-- 1 Install -->
-  <section class="card" id="c-install">
-    <div class="num">1</div>
-    <div class="title">Install DarkLua</div>
-    <div class="actions"><span class="pill" id="p-install">…</span><button id="b-install">Install</button></div>
-    <div class="desc" id="d-install">Copies DarkLua to your user folder and adds it to PATH. No admin needed.</div>
-  </section>
+<!-- 01 INSTALL -->
+<section class="win" id="c-install">
+  <div class="bar"><span class="no">01</span><span class="ttl">Install</span><span class="shade">░▒▓</span></div>
+  <div class="desc" id="d-install">Copy darkLua to your user folder and add it to PATH. No admin rights needed.</div>
+  <div class="ctl"><span class="pill" id="p-install">…</span><button id="b-install">Install</button></div>
+</section>
 
-  <!-- 2 Hook -->
-  <section class="card" id="c-hook">
-    <div class="num">2</div>
-    <div class="title">Steam hook</div>
-    <div class="actions"><span class="pill" id="p-hook">…</span>
-      <label class="switch"><input type="checkbox" id="t-hook"><span class="slider"></span></label></div>
-    <div class="desc">Turns on Steam's debug port marker and the start-at-login launcher so the DarkLua button can appear in Steam. Turn off to remove both.</div>
-  </section>
+<!-- 02 HOOK -->
+<section class="win" id="c-hook">
+  <div class="bar"><span class="no">02</span><span class="ttl">Steam hook</span><span class="shade">░▒▓</span></div>
+  <div class="desc">Turns on Steam's debug-port marker and the start-at-login launcher so the darkLua button can appear in Steam. Switch off to remove both.</div>
+  <div class="ctl"><span class="pill" id="p-hook">…</span>
+    <label class="switch"><input type="checkbox" id="t-hook"><span class="slider"></span></label></div>
+</section>
 
-  <!-- 3 Bridge -->
-  <section class="card" id="c-bridge">
-    <div class="num">3</div>
-    <div class="title">Bridge</div>
-    <div class="actions"><span class="pill" id="p-bridge">…</span><button id="b-bridge">Open bridge</button></div>
-    <div class="desc">The local background service (127.0.0.1:6767) that adds games and runs downloads.</div>
-  </section>
+<!-- 03 BRIDGE -->
+<section class="win" id="c-bridge">
+  <div class="bar"><span class="no">03</span><span class="ttl">Bridge</span><span class="shade">░▒▓</span></div>
+  <div class="desc">The local background service on 127.0.0.1:6767 that adds games and runs downloads.</div>
+  <div class="ctl"><span class="pill" id="p-bridge">…</span><button id="b-bridge">Open bridge</button></div>
+</section>
 
-  <!-- 4 Steam -->
-  <section class="card" id="c-steam">
-    <div class="num">4</div>
-    <div class="title">Steam</div>
-    <div class="actions"><span class="pill" id="p-steam">…</span><button id="b-steam">Launch Steam</button></div>
-    <div class="desc" id="d-steam">Starts Steam with the debug port so DarkLua can add its button. If Steam is already running it is closed cleanly first.</div>
-  </section>
+<!-- 04 STEAM -->
+<section class="win" id="c-steam">
+  <div class="bar"><span class="no">04</span><span class="ttl">Steam</span><span class="shade">░▒▓</span></div>
+  <div class="desc" id="d-steam">Starts Steam with the debug port so darkLua can add its button. A running Steam is closed cleanly first.</div>
+  <div class="ctl"><span class="pill" id="p-steam">…</span><button id="b-steam">Launch Steam</button></div>
+</section>
 
-  <!-- 5 Add game -->
-  <section class="card" id="c-add">
-    <div class="num">5</div>
-    <div class="title">Add a game</div>
-    <div class="actions"><span class="pill" id="p-add">no game selected</span><button id="b-add" disabled>Add game</button></div>
-    <div class="desc">Search by name or type an AppID, pick the game, then add it. Needs the bridge running.</div>
-    <div class="extra">
-      <input type="text" id="q" placeholder="Search Steam games… (e.g. Portal 2, or 620)" autocomplete="off">
-      <div class="results" id="results"></div>
-      <div class="msg" id="add-msg"></div>
+<!-- 05 ADD -->
+<section class="win" id="c-add">
+  <div class="bar"><span class="no">05</span><span class="ttl">Add a game</span><span class="shade">░▒▓</span></div>
+  <div class="desc">Search by name or type an AppID, pick the game, then add it. Needs the bridge running.</div>
+  <div class="ctl"><span class="pill" id="p-add">no game selected</span><button id="b-add" disabled>Add game</button></div>
+  <div class="extra">
+    <input type="text" id="q" placeholder="search steam games... (e.g. portal 2, or 620)" autocomplete="off" spellcheck="false">
+    <div class="results" id="results"></div>
+    <div class="msg" id="add-msg"></div>
+  </div>
+</section>
+
+<!-- 06 DOWNLOAD -->
+<section class="win" id="c-dl">
+  <div class="bar"><span class="no">06</span><span class="ttl">Download</span><span class="shade">░▒▓</span></div>
+  <div class="desc" id="d-dl">Pulls the game files straight from Steam's CDN into your Steam library folder.</div>
+  <div class="ctl"><span class="pill" id="p-dl">idle</span>
+    <button id="b-dl" disabled>Download</button><button id="b-cancel" class="danger hidden">Cancel</button></div>
+  <div class="extra" id="dl-box">
+    <div class="asciibar" id="bar"></div>
+    <div class="stats">
+      <span><b id="s-pct">0%</b> done</span>
+      <span><b id="s-mb">0</b>/<b id="s-total">0</b> MB</span>
+      <span><b id="s-speed">0</b> MB/s</span>
+      <span>ETA <b id="s-eta">--</b></span>
+      <span id="s-name"></span>
     </div>
-  </section>
-
-  <!-- 6 Download -->
-  <section class="card" id="c-dl">
-    <div class="num">6</div>
-    <div class="title">Download</div>
-    <div class="actions"><span class="pill" id="p-dl">idle</span>
-      <button id="b-dl" disabled>Download</button><button id="b-cancel" class="danger hidden">Cancel</button></div>
-    <div class="desc" id="d-dl">Downloads the game files straight from Steam's CDN into your Steam library folder.</div>
-    <div class="extra" id="dl-box">
-      <div class="bar"><i id="bar"></i></div>
-      <div class="stats">
-        <span><b id="s-pct">0%</b> complete</span>
-        <span><b id="s-mb">0</b> / <b id="s-total">0</b> MB</span>
-        <span><b id="s-speed">0</b> MB/s</span>
-        <span>ETA <b id="s-eta">–</b></span>
-        <span id="s-name"></span>
-      </div>
-      <div class="msg" id="dl-msg"></div>
-    </div>
-  </section>
-  <div class="note">Tip: closing this window quits the panel; the bridge keeps running until you press "Close bridge".</div>
-</main>
+    <div class="msg" id="dl-msg"></div>
+  </div>
+</section>
+<div class="sep">────────────────────────────────────────────────────────────────────────────────────────────────────────────────────</div>
+<div class="note" style="color:var(--dgray)">closing this window quits the panel :: the bridge keeps running until you press "close bridge"</div>
+</div>
 <div id="toast"></div>
+<canvas id="scroller"></canvas>
 
 <script>
+/* ======================= visual effects ======================= */
+const REDUCED = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+const VGA = ["#aa0000","#ff5555","#ffff55","#55ff55","#55ffff","#5555ff","#aa00aa","#ff55ff"];
+
+/* starfield */
+(function () {
+  const c = document.getElementById("stars"), x = c.getContext("2d"); let W, H, S = [];
+  function size() { W = c.width = innerWidth; H = c.height = innerHeight;
+    S = Array.from({ length: 90 }, () => ({ x: Math.random() * W, y: Math.random() * H, z: 0.3 + Math.random() * 1.7 })); }
+  addEventListener("resize", size); size();
+  function draw() {
+    x.fillStyle = "#000"; x.fillRect(0, 0, W, H);
+    for (const s of S) {
+      if (!REDUCED) { s.x -= s.z * 0.5; if (s.x < 0) { s.x = W; s.y = Math.random() * H; } }
+      const g = s.z > 1.4 ? "#aaaaaa" : s.z > 0.8 ? "#555555" : "#2a2a2a"; x.fillStyle = g;
+      const p = s.z > 1.4 ? 2 : 1; x.fillRect(Math.round(s.x), Math.round(s.y), p, p);
+    }
+    if (!REDUCED) requestAnimationFrame(draw);
+  }
+  draw();
+})();
+
+/* copper bars */
+(function () {
+  const c = document.getElementById("copper"), x = c.getContext("2d"); let t = 0;
+  function size() { c.width = Math.floor(c.clientWidth / 3) || 300; c.height = 26; }
+  addEventListener("resize", size); size();
+  function draw() {
+    const W = c.width, H = c.height;
+    x.fillStyle = "#000"; x.fillRect(0, 0, W, H);
+    for (let k = 0; k < 6; k++) {
+      const cy = H / 2 + Math.sin(t * 1.3 + k * 0.7) * (H / 2 - 5);
+      const col = [[170, 0, 0], [255, 85, 85], [255, 255, 85], [85, 255, 85], [85, 255, 255], [85, 85, 255]][k];
+      for (let dy = -4; dy <= 4; dy++) {
+        const f = 1 - Math.abs(dy) / 5;
+        x.fillStyle = `rgb(${col[0] * f | 0},${col[1] * f | 0},${col[2] * f | 0})`;
+        x.fillRect(0, Math.round(cy + dy), W, 1);
+      }
+    }
+    t += 0.045;
+    if (!REDUCED) requestAnimationFrame(draw);
+  }
+  draw();
+})();
+
+/* sine scroller */
+(function () {
+  const c = document.getElementById("scroller"), x = c.getContext("2d");
+  const TXT = "   *** darkLua :: WINDOWS EDITION ***   INSTALL  >  HOOK  >  BRIDGE  >  STEAM  >  ADD  >  DOWNLOAD   ::   "
+    + "TYPE AN APPID OR A NAME, PICK THE GAME, HIT ADD, THEN DOWNLOAD   ::   RESPECT THE BITS   ***   ";
+  let off = 0, t = 0; const CW = 16;
+  function size() { c.width = c.clientWidth; c.height = 46; x.font = "bold 22px " + getComputedStyle(document.body).fontFamily; x.textBaseline = "middle"; }
+  addEventListener("resize", size); size();
+  function draw() {
+    const W = c.width; x.fillStyle = "#000"; x.fillRect(0, 0, W, c.height);
+    const total = TXT.length * CW;
+    for (let i = 0; i < TXT.length; i++) {
+      const px = ((i * CW - off) % total + total) % total - CW;
+      if (px < -CW || px > W) continue;
+      const y = 23 + Math.sin(t + i * 0.45) * 9;
+      x.fillStyle = "#222"; x.fillText(TXT[i], px + 2, y + 2);
+      x.fillStyle = VGA[(i + Math.floor(t * 2)) % VGA.length]; x.fillText(TXT[i], px, y);
+    }
+    if (!REDUCED) { off += 1.6; t += 0.07; requestAnimationFrame(draw); }
+  }
+  draw();
+})();
+
+/* ASCII progress bar: █ done, ▓▒ leading edge, ░ remaining */
+function setBar(frac) {
+  const W = 52; frac = Math.max(0, Math.min(1, frac));
+  const filled = Math.floor(frac * W); const rem = W - filled;
+  let s = "█".repeat(filled);
+  if (rem > 0) s += "▓"; if (rem > 1) s += "▒"; if (rem > 2) s += "░".repeat(rem - 2);
+  $("bar").textContent = s.slice(0, W) + "  " + (frac * 100).toFixed(0).padStart(3, " ") + "%";
+}
+
+/* ======================= app logic ======================= */
 const TOKEN = (location.hash || "").replace(/^#/, "");
 history.replaceState(null, "", location.pathname);   // keep the token out of the address bar
-const $ = (id) => document.getElementById(id);
+function $(id) { return document.getElementById(id); }
 let S = {};            // last /api/state
 let selected = null;   // {appid, name}
 let addedAppId = null; // game successfully added this session
 let busy = {};
 
 function toast(t, ms = 4000) {
-  const el = $("toast"); el.textContent = t; el.style.display = "block";
+  const el = $("toast"); el.textContent = "! " + t; el.style.display = "block";
   clearTimeout(toast._t); toast._t = setTimeout(() => (el.style.display = "none"), ms);
 }
 async function api(path, opts = {}) {
@@ -207,9 +327,9 @@ async function refresh() {
   $("b-bridge").disabled = !!busy.bridge;
   card("c-bridge", s.bridge_running, busy.bridge);
 
-  if (!s.steam_found) { pill("p-steam", "Steam not found", "bad"); }
-  else if (s.steam_running && s.cdp_active) pill("p-steam", "running · hooked", "ok");
-  else if (s.steam_running) pill("p-steam", "running · no debug port", "warn");
+  if (!s.steam_found) { pill("p-steam", "steam not found", "bad"); }
+  else if (s.steam_running && s.cdp_active) pill("p-steam", "running / hooked", "ok");
+  else if (s.steam_running) pill("p-steam", "running / no debug port", "warn");
   else pill("p-steam", "not running", "");
   $("b-steam").textContent = s.steam_running ? "Restart Steam" : "Launch Steam";
   $("b-steam").className = s.steam_running ? "secondary" : "";
@@ -221,7 +341,7 @@ async function refresh() {
 function updateAddButtons() {
   const canAdd = S.bridge_running && selected && !busy.add;
   $("b-add").disabled = !canAdd;
-  $("b-add").textContent = addedAppId === (selected && selected.appid) ? "Added ✓" : "Add game";
+  $("b-add").textContent = addedAppId === (selected && selected.appid) ? "Added" : "Add game";
   const canDl = S.bridge_running && addedAppId && !busy.dl && !activeFor(addedAppId);
   $("b-dl").disabled = !canDl;
 }
@@ -246,8 +366,7 @@ $("b-bridge").onclick = withBusy("bridge", $("b-bridge"), async () => {
 $("b-steam").onclick = withBusy("steam", $("b-steam"), async () => {
   const r = await api("/steam", { method: "POST", body: { action: S.steam_running ? "restart" : "launch" } });
   if (r.ok === false) { toast(r.error || "Could not start Steam"); return; }
-  toast("Steam is starting…");
-  // keep polling a bit so the card reflects the new state
+  toast("Steam is starting...");
   for (let i = 0; i < 25; i++) { await new Promise(r => setTimeout(r, 2000)); await refresh();
     if (S.steam_running && S.cdp_active) break; }
 });
@@ -258,7 +377,7 @@ $("q").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer 
 async function doSearch() {
   const q = $("q").value.trim(); const box = $("results"); box.innerHTML = "";
   if (!q) return;
-  if (!S.bridge_running) { box.innerHTML = '<div class="note">Open the bridge (step 3) to search.</div>'; return; }
+  if (!S.bridge_running) { box.innerHTML = '<div class="note">Open the bridge (step 03) to search.</div>'; return; }
   if (/^\d+$/.test(q)) renderHits([{ appid: +q, name: "AppID " + q }]);
   const r = await api("/proxy/search?q=" + encodeURIComponent(q));
   if (r.error && !r.results) { box.innerHTML = ""; const d = document.createElement("div"); d.className = "note"; d.textContent = r.error; box.appendChild(d); return; }
@@ -281,7 +400,7 @@ function renderHits(hits) {
 }
 $("b-add").onclick = async () => {
   if (!selected) return; busy.add = true; $("b-add").disabled = true;
-  const msg = $("add-msg"); msg.className = "msg"; msg.textContent = "Adding… fetching keys and manifests (this can take a bit)";
+  const msg = $("add-msg"); msg.className = "msg"; msg.textContent = "adding... fetching keys and manifests (this can take a bit)";
   const r = await api("/proxy/add", { method: "POST", body: { appid: selected.appid, name: selected.name } });
   busy.add = false;
   if (r.ok) { addedAppId = selected.appid; msg.className = "msg ok"; msg.textContent = r.message || "Added.";
@@ -301,7 +420,7 @@ $("b-dl").onclick = async () => {
   await pollQueue();
 };
 $("b-cancel").onclick = async () => { if (addedAppId) { await api("/proxy/cancel", { method: "POST", body: { appid: addedAppId } }); await pollQueue(); } };
-const fmtEta = (s) => !s ? "–" : s > 3600 ? Math.floor(s/3600) + "h " + Math.floor(s%3600/60) + "m" : s > 60 ? Math.floor(s/60) + "m " + (s%60) + "s" : s + "s";
+const fmtEta = (s) => !s ? "--" : s > 3600 ? Math.floor(s/3600) + "h " + Math.floor(s%3600/60) + "m" : s > 60 ? Math.floor(s/60) + "m " + (s%60) + "s" : s + "s";
 async function pollQueue() {
   if (!S.bridge_running) { return; }
   const q = await api("/proxy/queue"); if (q.error && !q.active && !q.history) return; Q = q;
@@ -311,7 +430,7 @@ async function pollQueue() {
   $("b-cancel").classList.toggle("hidden", !live);
   if (live) {
     const frac = Math.max(0, Math.min(1, it.fraction || (it.total_bytes ? it.bytes / it.total_bytes : 0)));
-    $("bar").style.width = (frac * 100).toFixed(2) + "%";
+    setBar(frac);
     $("s-pct").textContent = (frac * 100).toFixed(1) + "%";
     $("s-mb").textContent = Math.round(it.mb || 0).toLocaleString();
     $("s-total").textContent = Math.round(it.total_mb || 0).toLocaleString();
@@ -323,7 +442,7 @@ async function pollQueue() {
   } else if (hist) {
     const failed = hist.status && /error|fail|cancel/i.test(hist.status);
     pill("p-dl", hist.status || "finished", failed ? "bad" : "ok"); card("c-dl", !failed);
-    if (!failed) $("bar").style.width = "100%";
+    if (!failed) setBar(1);
     $("dl-msg").className = "msg " + (failed ? "bad" : "ok");
     $("dl-msg").textContent = hist.error || (failed ? "" : "Download finished.");
   }
@@ -334,7 +453,8 @@ async function loop() {
   await refresh(); await pollQueue();
   setTimeout(loop, 1500);
 }
-if (!TOKEN) { pill("conn", "missing token — reopen with `darklua gui`", "bad"); } else { loop(); }
+setBar(0);
+if (!TOKEN) { pill("conn", "missing token - reopen with darklua gui", "bad"); } else { loop(); }
 </script>
 </body>
 </html>

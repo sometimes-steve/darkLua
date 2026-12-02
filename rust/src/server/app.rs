@@ -1,4 +1,4 @@
-//! Axum web application setup and background daemon loops for DarkLua.
+//! Axum web application setup and background daemon loops for darkLua.
 //!
 //! Spawns two cooperative async tasks alongside the localhost HTTP bridge:
 //! 1. Tab RPC + Steam UI injector loop (adaptive 150ms when CEF is open, 1s idle backoff).
@@ -108,7 +108,7 @@ fn spawn_background_daemons(state: Arc<AppState>) {
 
             // 2a. License + config.vdf decryption key sentinel:
             // monitor BOTH packageinfo.vdf and config.vdf so if Steam strips
-            // licenses or depot decryption keys on exit/update, DarkLua heals them immediately.
+            // licenses or depot decryption keys on exit/update, darkLua heals them immediately.
             let cur_pkg_mtime = fs::metadata(&pkginfo).and_then(|m| m.modified()).ok();
             let cur_cfg_mtime = fs::metadata(&config_vdf).and_then(|m| m.modified()).ok();
             let files_changed =
@@ -227,7 +227,7 @@ async fn shutdown_signal() {
         _ = ctrl_c => {},
         _ = terminate => {},
     }
-    tracing::info!("DarkLua bridge shutting down cleanly");
+    tracing::info!("darkLua bridge shutting down cleanly");
 }
 
 pub async fn run_server(port: u16) -> Result<(), Box<dyn std::error::Error>> {
@@ -253,8 +253,8 @@ pub async fn run_server(port: u16) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_app(state);
     let addr = format!("127.0.0.1:{port}");
     let listener = TcpListener::bind(&addr).await?;
-    tracing::info!("DarkLua native Rust daemon listening on http://{addr}");
-    println!("DarkLua daemon listening on http://{addr}");
+    tracing::info!("darkLua native Rust daemon listening on http://{addr}");
+    println!("darkLua daemon listening on http://{addr}");
 
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())

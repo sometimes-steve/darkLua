@@ -1,6 +1,6 @@
 //! Complete 100% native Rust CLI for `darklua` using `clap` derive.
 //!
-//! Implements every DarkLua subcommand (`search`, `add`, `update`, `verify`, `remove`,
+//! Implements every darkLua subcommand (`search`, `add`, `update`, `verify`, `remove`,
 //! `status`, `install`, `ensure`, `doctor`, `config`, `agent`, `bridge`, `steam-hook`,
 //! `collections`, `vault`, `fixes`, `depots`, `queue`) with full `--json` output support.
 
@@ -770,7 +770,7 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     }))?
                 );
             } else if rep.concurrent {
-                println!("ensure already in progress in another DarkLua process.");
+                println!("ensure already in progress in another darkLua process.");
             } else {
                 println!(
                     "ensure: {} apps, {} manifests staged, {} keys ({} synced to config.vdf); added=({:?}, {:?}) removed=({:?}, {:?})",
@@ -1250,7 +1250,7 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 "status" => {
                     let status_val = match client
                         .get("http://127.0.0.1:6767/queue")
-                        .header("X-DarkLua-Token", &token)
+                        .header("X-darkLua-Token", &token)
                         .timeout(Duration::from_secs(2))
                         .send()
                         .await
@@ -1274,7 +1274,7 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     let aid = appid.ok_or("missing appid for queue cancel")?;
                     let _ = client
                         .post("http://127.0.0.1:6767/cancel")
-                        .header("X-DarkLua-Token", &token)
+                        .header("X-darkLua-Token", &token)
                         .json(&json!({"appid": aid}))
                         .timeout(Duration::from_secs(2))
                         .send()

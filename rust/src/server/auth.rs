@@ -53,7 +53,7 @@ pub fn get_or_create_token(paths: &DarkLuaPaths) -> Result<String, AuthError> {
     Ok(token)
 }
 
-/// Creates a CORS layer restricted to Steam Store and local DarkLua origins.
+/// Creates a CORS layer restricted to Steam Store and local darkLua origins.
 pub fn cors_layer() -> CorsLayer {
     let allowed_origins = [
         HeaderValue::from_static("https://store.steampowered.com"),
@@ -81,7 +81,7 @@ pub fn constant_time_eq(a: &str, b: &str) -> bool {
     bool::from(a_bytes.ct_eq(b_bytes))
 }
 
-/// Axum middleware enforcing `X-DarkLua-Token` on protected endpoints (and `?token=` on `/events` SSE only).
+/// Axum middleware enforcing `X-darkLua-Token` on protected endpoints (and `?token=` on `/events` SSE only).
 pub async fn auth_middleware(
     State(state): State<Arc<AppState>>,
     req: Request,

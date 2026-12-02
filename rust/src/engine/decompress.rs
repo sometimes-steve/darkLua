@@ -284,7 +284,7 @@ mod tests {
 
     #[test]
     fn vsza_roundtrip_verifies_crc_and_size() {
-        let original = b"Steam Zstandard chunk test data for DarkLua Rust engine.";
+        let original = b"Steam Zstandard chunk test data for darkLua Rust engine.";
         let compressed = zstd::encode_all(Cursor::new(original), 3).unwrap();
         let mut crc_h = Crc32Hasher::new();
         crc_h.update(original);

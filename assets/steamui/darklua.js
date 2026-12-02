@@ -1,9 +1,9 @@
 /**
- * DarkLua in-Steam Injected Client UI
- * - Inietta un quadratino con il logo di DarkLua affianco al blocco del carrello nello Store di Steam.
+ * darkLua in-Steam Injected Client UI
+ * - Inietta un quadratino con il logo di darkLua affianco al blocco del carrello nello Store di Steam.
  * - Cliccando il quadratino si apre un popup di impostazioni completo (scelta database, chiave Morrenus, auto-update, riparazione manifest, libreria).
- * - Sulle pagine /app/<id> inietta il pulsante pulito "Aggiungi con DarkLua" / "Gioca con DarkLua" accanto a "Hub della Comunità".
- * - Usa il canale bidirezionale CDP RPC per comunicare stabilmente con DarkLua senza blocchi di mixed-content.
+ * - Sulle pagine /app/<id> inietta il pulsante pulito "Aggiungi con darkLua" / "Gioca con darkLua" accanto a "Hub della Comunità".
+ * - Usa il canale bidirezionale CDP RPC per comunicare stabilmente con darkLua senza blocchi di mixed-content.
  */
 (function () {
   if (typeof location === "undefined" || location.hostname !== "store.steampowered.com") {
@@ -76,7 +76,7 @@
 
   const I18N = {
     en: {
-      title: "DarkLua Settings",
+      title: "darkLua Settings",
       language: "Language",
       sources: "Manifest Sources & Smart Selection",
       srcAuto: "Auto Smart (Latest Version: Sushi + Ryuu + Hubcap + Morrenus)",
@@ -105,32 +105,32 @@
       cleaning: "Repairing Steam Library...",
       cleaned: "✓ Steam Library repaired successfully!",
       restarting: "Restarting Steam...",
-      removedGame: "Removed {name} from DarkLua.",
+      removedGame: "Removed {name} from darkLua.",
       removeError: "Error removing game.",
-      addBtn: "Add with DarkLua",
-      adding: "Adding with DarkLua...",
-      addedBtn: "✓ Added with DarkLua",
-      playBtn: "▶ Play with DarkLua",
-      removeBtnHeader: "✕ Remove from DarkLua",
+      addBtn: "Add with darkLua",
+      adding: "Adding with darkLua...",
+      addedBtn: "✓ Added with darkLua",
+      playBtn: "▶ Play with darkLua",
+      removeBtnHeader: "✕ Remove from darkLua",
       removing: "Removing...",
       addedToast: "Game added successfully{src}! Restart Steam to see it in Library.",
-      alreadyAddedToast: "Game already added to DarkLua. You can install it from Steam Library!",
+      alreadyAddedToast: "Game already added to darkLua. You can install it from Steam Library!",
       restartHeaderBtn: "↻ Restart Steam",
       updateGame: "Update",
       updatingGame: "Updating...",
       updateDone: "✓ {name} updated to the latest available version!",
-      updatePending: "Update not yet available on public sources: DarkLua will retry automatically.",
+      updatePending: "Update not yet available on public sources: darkLua will retry automatically.",
       updateErrorT: "Update failed.",
       updatePendingBadge: "update pending",
       updatingBadge: "updating...",
       upToDate: "up to date",
       missingKeyBadge: "missing key",
       missingKeyToast: "⚠ Missing decryption key for depot {depots}. Add a Hubcap/Morrenus key or try another source.",
-      bridgeTimeout: "Timeout: unable to reach the DarkLua bridge.",
-      bridgeOffline: "DarkLua bridge is offline.",
+      bridgeTimeout: "Timeout: unable to reach the darkLua bridge.",
+      bridgeOffline: "darkLua bridge is offline.",
     },
     it: {
-      title: "DarkLua Impostazioni",
+      title: "darkLua Impostazioni",
       language: "Lingua",
       sources: "Sorgenti Manifest e Selezione Intelligente",
       srcAuto: "Auto Smart (Versione più recente: Sushi + Ryuu + Hubcap + Morrenus)",
@@ -159,32 +159,32 @@
       cleaning: "Riparazione libreria in corso...",
       cleaned: "✓ Libreria Steam riparata con successo!",
       restarting: "Riavvio di Steam in corso...",
-      removedGame: "Rimosso {name} da DarkLua.",
+      removedGame: "Rimosso {name} da darkLua.",
       removeError: "Errore durante la rimozione.",
-      addBtn: "Aggiungi con DarkLua",
+      addBtn: "Aggiungi con darkLua",
       adding: "Aggiunta in corso...",
-      addedBtn: "✓ Aggiunto con DarkLua",
-      playBtn: "▶ Gioca con DarkLua",
-      removeBtnHeader: "✕ Rimuovi da DarkLua",
+      addedBtn: "✓ Aggiunto con darkLua",
+      playBtn: "▶ Gioca con darkLua",
+      removeBtnHeader: "✕ Rimuovi da darkLua",
       removing: "Rimozione in corso...",
       addedToast: "Gioco aggiunto con successo{src}! Riavvia Steam per vederlo nella Libreria.",
-      alreadyAddedToast: "Gioco già aggiunto a DarkLua. Puoi scaricarlo direttamente dalla Libreria!",
+      alreadyAddedToast: "Gioco già aggiunto a darkLua. Puoi scaricarlo direttamente dalla Libreria!",
       restartHeaderBtn: "↻ Riavvia Steam",
       updateGame: "Aggiorna",
       updatingGame: "Aggiornamento...",
       updateDone: "✓ {name} aggiornato all'ultima versione disponibile!",
-      updatePending: "Aggiornamento non ancora disponibile sulle sorgenti pubbliche: DarkLua riprova da sola.",
+      updatePending: "Aggiornamento non ancora disponibile sulle sorgenti pubbliche: darkLua riprova da sola.",
       updateErrorT: "Aggiornamento non riuscito.",
       updatePendingBadge: "aggiornamento in attesa",
       updatingBadge: "aggiornamento...",
       upToDate: "aggiornato",
       missingKeyBadge: "chiave mancante",
       missingKeyToast: "⚠ Chiave di decrittazione mancante per il depot {depots}. Aggiungi una chiave Hubcap/Morrenus o prova un'altra sorgente.",
-      bridgeTimeout: "Timeout: impossibile comunicare con il bridge DarkLua.",
-      bridgeOffline: "Bridge DarkLua offline.",
+      bridgeTimeout: "Timeout: impossibile comunicare con il bridge darkLua.",
+      bridgeOffline: "Bridge darkLua offline.",
     },
     de: {
-      title: "DarkLua Einstellungen",
+      title: "darkLua Einstellungen",
       language: "Sprache",
       sources: "Manifest-Quellen & Smart-Auswahl",
       srcAuto: "Auto Smart (Neueste Version: Sushi + Ryuu + Hubcap + Morrenus)",
@@ -213,32 +213,32 @@
       cleaning: "Steam-Bibliothek wird repariert...",
       cleaned: "✓ Steam-Bibliothek erfolgreich repariert!",
       restarting: "Steam wird neu gestartet...",
-      removedGame: "{name} aus DarkLua entfernt.",
+      removedGame: "{name} aus darkLua entfernt.",
       removeError: "Fehler beim Entfernen des Spiels.",
-      addBtn: "Mit DarkLua hinzufügen",
+      addBtn: "Mit darkLua hinzufügen",
       adding: "Wird hinzugefügt...",
-      addedBtn: "✓ Mit DarkLua hinzugefügt",
-      playBtn: "▶ Mit DarkLua spielen",
-      removeBtnHeader: "✕ Aus DarkLua entfernen",
+      addedBtn: "✓ Mit darkLua hinzugefügt",
+      playBtn: "▶ Mit darkLua spielen",
+      removeBtnHeader: "✕ Aus darkLua entfernen",
       removing: "Wird entfernt...",
       addedToast: "Spiel erfolgreich hinzugefügt{src}! Steam neu starten, um es in der Bibliothek zu sehen.",
-      alreadyAddedToast: "Spiel bereits zu DarkLua hinzugefügt. Sie können es aus der Steam-Bibliothek installieren!",
+      alreadyAddedToast: "Spiel bereits zu darkLua hinzugefügt. Sie können es aus der Steam-Bibliothek installieren!",
       restartHeaderBtn: "↻ Steam neu starten",
       updateGame: "Aktualisieren",
       updatingGame: "Aktualisiere...",
       updateDone: "✓ {name} auf die neueste verfügbare Version aktualisiert!",
-      updatePending: "Update noch nicht auf öffentlichen Quellen verfügbar: DarkLua versucht es automatisch erneut.",
+      updatePending: "Update noch nicht auf öffentlichen Quellen verfügbar: darkLua versucht es automatisch erneut.",
       updateErrorT: "Update fehlgeschlagen.",
       updatePendingBadge: "Update ausstehend",
       updatingBadge: "Aktualisiere...",
       upToDate: "aktuell",
       missingKeyBadge: "Schlüssel fehlt",
       missingKeyToast: "⚠ Entschlüsselungsschlüssel für Depot {depots} fehlt. Füge einen Hubcap/Morrenus-Schlüssel hinzu oder nutze eine andere Quelle.",
-      bridgeTimeout: "Zeitüberschreitung: Keine Verbindung zur DarkLua-Bridge möglich.",
-      bridgeOffline: "DarkLua-Bridge ist offline.",
+      bridgeTimeout: "Zeitüberschreitung: Keine Verbindung zur darkLua-Bridge möglich.",
+      bridgeOffline: "darkLua-Bridge ist offline.",
     },
     es: {
-      title: "DarkLua Ajustes",
+      title: "darkLua Ajustes",
       language: "Idioma",
       sources: "Fuentes de Manifest y Selección Inteligente",
       srcAuto: "Auto Smart (Última versión: Sushi + Ryuu + Hubcap + Morrenus)",
@@ -267,32 +267,32 @@
       cleaning: "Reparando biblioteca de Steam...",
       cleaned: "✓ ¡Biblioteca de Steam reparada con éxito!",
       restarting: "Reiniciando Steam...",
-      removedGame: "Se ha eliminado {name} de DarkLua.",
+      removedGame: "Se ha eliminado {name} de darkLua.",
       removeError: "Error al eliminar el juego.",
-      addBtn: "Añadir con DarkLua",
+      addBtn: "Añadir con darkLua",
       adding: "Añadiendo...",
-      addedBtn: "✓ Añadido con DarkLua",
-      playBtn: "▶ Jugar con DarkLua",
-      removeBtnHeader: "✕ Eliminar de DarkLua",
+      addedBtn: "✓ Añadido con darkLua",
+      playBtn: "▶ Jugar con darkLua",
+      removeBtnHeader: "✕ Eliminar de darkLua",
       removing: "Eliminando...",
       addedToast: "¡Juego añadido con éxito{src}! Reinicia Steam para verlo en la Biblioteca.",
-      alreadyAddedToast: "¡Juego ya añadido a DarkLua. Puedes instalarlo desde la Biblioteca de Steam!",
+      alreadyAddedToast: "¡Juego ya añadido a darkLua. Puedes instalarlo desde la Biblioteca de Steam!",
       restartHeaderBtn: "↻ Reiniciar Steam",
       updateGame: "Actualizar",
       updatingGame: "Actualizando...",
       updateDone: "✓ ¡{name} actualizado a la última versión disponible!",
-      updatePending: "Actualización aún no disponible en fuentes públicas: DarkLua lo reintentará automáticamente.",
+      updatePending: "Actualización aún no disponible en fuentes públicas: darkLua lo reintentará automáticamente.",
       updateErrorT: "Error en la actualización.",
       updatePendingBadge: "actualización pendiente",
       updatingBadge: "actualizando...",
       upToDate: "actualizado",
       missingKeyBadge: "falta clave",
       missingKeyToast: "⚠ Falta la clave de descifrado del depot {depots}. Añade una clave Hubcap/Morrenus o prueba otra fuente.",
-      bridgeTimeout: "Tiempo agotado: imposible comunicarse con el bridge de DarkLua.",
-      bridgeOffline: "Bridge de DarkLua desconectado.",
+      bridgeTimeout: "Tiempo agotado: imposible comunicarse con el bridge de darkLua.",
+      bridgeOffline: "Bridge de darkLua desconectado.",
     },
     fr: {
-      title: "DarkLua Paramètres",
+      title: "darkLua Paramètres",
       language: "Langue",
       sources: "Sources de Manifest et Sélection Intelligente",
       srcAuto: "Auto Smart (Dernière version : Sushi + Ryuu + Hubcap + Morrenus)",
@@ -321,29 +321,29 @@
       cleaning: "Réparation de la bibliothèque Steam...",
       cleaned: "✓ Bibliothèque Steam réparée avec succès !",
       restarting: "Redémarrage de Steam...",
-      removedGame: "{name} retiré de DarkLua.",
+      removedGame: "{name} retiré de darkLua.",
       removeError: "Erreur lors de la suppression du jeu.",
-      addBtn: "Ajouter avec DarkLua",
+      addBtn: "Ajouter avec darkLua",
       adding: "Ajout en cours...",
-      addedBtn: "✓ Ajouté avec DarkLua",
-      playBtn: "▶ Jouer avec DarkLua",
-      removeBtnHeader: "✕ Supprimer de DarkLua",
+      addedBtn: "✓ Ajouté avec darkLua",
+      playBtn: "▶ Jouer avec darkLua",
+      removeBtnHeader: "✕ Supprimer de darkLua",
       removing: "Suppression...",
       addedToast: "Jeu ajouté avec succès{src} ! Redémarrez Steam pour le voir dans la bibliothèque.",
-      alreadyAddedToast: "Jeu déjà ajouté à DarkLua. Vous pouvez l'installer depuis la bibliothèque Steam !",
+      alreadyAddedToast: "Jeu déjà ajouté à darkLua. Vous pouvez l'installer depuis la bibliothèque Steam !",
       restartHeaderBtn: "↻ Redémarrer Steam",
       updateGame: "Mettre à jour",
       updatingGame: "Mise à jour...",
       updateDone: "✓ {name} mis à jour vers la dernière version disponible !",
-      updatePending: "Mise à jour pas encore disponible sur les sources publiques : DarkLua réessaiera automatiquement.",
+      updatePending: "Mise à jour pas encore disponible sur les sources publiques : darkLua réessaiera automatiquement.",
       updateErrorT: "Échec de la mise à jour.",
       updatePendingBadge: "mise à jour en attente",
       updatingBadge: "mise à jour...",
       upToDate: "à jour",
       missingKeyBadge: "clé manquante",
       missingKeyToast: "⚠ Clé de déchiffrement manquante pour le dépôt {depots}. Ajoutez une clé Hubcap/Morrenus ou essayez une autre source.",
-      bridgeTimeout: "Délai dépassé : impossible de communiquer avec le pont DarkLua.",
-      bridgeOffline: "Pont DarkLua hors ligne.",
+      bridgeTimeout: "Délai dépassé : impossible de communiquer avec le pont darkLua.",
+      bridgeOffline: "Pont darkLua hors ligne.",
     },
   };
 
@@ -566,12 +566,12 @@
             e.preventDefault();
             uBtn.disabled = true;
             uBtn.innerText = t("updatingGame");
-            showToast("DarkLua", t("updatingGame"));
+            showToast("darkLua", t("updatingGame"));
             const res = await api("/update", "POST", { appid: g.appid });
             if (!res || !res.ok) {
               uBtn.disabled = false;
               uBtn.innerText = t("updateGame");
-              showToast("DarkLua", (res && res.error) || t("updateErrorT"));
+              showToast("darkLua", (res && res.error) || t("updateErrorT"));
               return;
             }
             const before = JSON.stringify(up || null);
@@ -582,32 +582,32 @@
               if (!entry || (JSON.stringify(entry) === before && entry.status !== "updating")) {
                 if (Date.now() - started > 120000) {
                   clearInterval(poll);
-                  showToast("DarkLua", t("updatePending"));
+                  showToast("darkLua", t("updatePending"));
                   refreshLibrary();
                 }
                 return;
               }
               if (entry.status === "ok" && entry.updated_at) {
                 clearInterval(poll);
-                showToast("DarkLua", t("updateDone", { name: g.name }));
+                showToast("darkLua", t("updateDone", { name: g.name }));
                 refreshLibrary();
                 return;
               }
               if (entry && entry.status === "pending") {
                 clearInterval(poll);
-                showToast("DarkLua", t("updatePending"));
+                showToast("darkLua", t("updatePending"));
                 refreshLibrary();
                 return;
               }
               if (entry && entry.status === "error") {
                 clearInterval(poll);
-                showToast("DarkLua", t("updateErrorT") + " " + (entry.message || ""));
+                showToast("darkLua", t("updateErrorT") + " " + (entry.message || ""));
                 refreshLibrary();
                 return;
               }
               if (Date.now() - started > 120000) {
                 clearInterval(poll);
-                showToast("DarkLua", t("updatePending"));
+                showToast("darkLua", t("updatePending"));
                 refreshLibrary();
               }
             }, 3000);
@@ -619,11 +619,11 @@
           item.style.opacity = "0.5";
           const rem = await api("/remove", "POST", { appid: aid });
           if (rem && rem.ok) {
-            showToast("DarkLua", t("removedGame", { name: g.name }));
+            showToast("darkLua", t("removedGame", { name: g.name }));
             refreshLibrary();
           } else {
             item.style.opacity = "1";
-            showToast("DarkLua", t("removeError"));
+            showToast("darkLua", t("removeError"));
           }
         };
         listEl.appendChild(item);
@@ -663,10 +663,10 @@
       btn.disabled = false;
       btn.innerText = t("repairBtn");
       if (res && res.ok) {
-        showToast("DarkLua", t("cleaned"));
+        showToast("darkLua", t("cleaned"));
         refreshLibrary();
       } else {
-        showToast("DarkLua", t("cleaned"));
+        showToast("darkLua", t("cleaned"));
       }
     };
 
@@ -675,7 +675,7 @@
       const btn = e.target;
       btn.disabled = true;
       btn.innerText = t("restarting");
-      showToast("DarkLua", t("restarting"));
+      showToast("darkLua", t("restarting"));
       close();
       await api("/restart-steam", "POST");
     };
@@ -698,10 +698,10 @@
       saveBtn.disabled = false;
       saveBtn.innerText = t("save");
       if (res && res.ok) {
-        showToast("DarkLua", t("saved"));
+        showToast("darkLua", t("saved"));
         close();
       } else {
-        showToast("DarkLua", t("saveError"));
+        showToast("darkLua", t("saveError"));
       }
     };
   }
@@ -736,7 +736,7 @@
       btn = document.createElement("button");
       btn.id = "darklua-store-header-btn";
       btn.className = "darklua-store-header-btn";
-      btn.innerHTML = `<img src="${DARKLUA_ICON_B64}" alt="DarkLua" class="darklua-header-icon" />`;
+      btn.innerHTML = `<img src="${DARKLUA_ICON_B64}" alt="darkLua" class="darklua-header-icon" />`;
     }
 
     btn.title = t("title");
@@ -804,7 +804,7 @@
       e.preventDefault();
       restartBtn.disabled = true;
       restartBtn.innerText = t("restarting");
-      showToast("DarkLua", t("restarting"));
+      showToast("darkLua", t("restarting"));
       window.__DarkLuaPendingRestart = null;
       await api("/restart-steam", "POST");
     };
@@ -835,7 +835,7 @@
       removeBtn.innerText = t("removing");
       const res = await api("/remove", "POST", { appid });
       if (res && res.ok) {
-        showToast("DarkLua", t("removedGame", { name: String(appid) }));
+        showToast("darkLua", t("removedGame", { name: String(appid) }));
         if (anchorBtn) {
           anchorBtn.className = "darklua-header-btn";
           anchorBtn.innerText = t("addBtn");
@@ -851,7 +851,7 @@
         removeBtn.disabled = false;
         removeBtn.innerText = t("removeBtnHeader");
         const err = res ? (res.error || t("removeError")) : t("removeError");
-        showToast("DarkLua", err);
+        showToast("darkLua", err);
       }
     };
     return removeBtn;
@@ -875,9 +875,9 @@
       const srcName = res.source ? ` (${res.source})` : "";
       const missingKeys = Array.isArray(res.missing_keys) ? res.missing_keys : [];
       if (missingKeys.length > 0) {
-        showToast("DarkLua ⚠", t("missingKeyToast", { depots: missingKeys.join(", ") }));
+        showToast("darkLua ⚠", t("missingKeyToast", { depots: missingKeys.join(", ") }));
       } else {
-        showToast("DarkLua", t("addedToast", { src: srcName }));
+        showToast("darkLua", t("addedToast", { src: srcName }));
       }
       window.__DarkLuaPendingRestart = String(appid);
       if (btn) {
@@ -887,7 +887,7 @@
         btn.dataset.status = "managed";
         btn.onclick = (e) => {
           e.preventDefault();
-          showToast("DarkLua", t("alreadyAddedToast"));
+          showToast("darkLua", t("alreadyAddedToast"));
         };
         const headerTarget = document.querySelector(".apphub_OtherSiteInfo");
         removeRemoveButton();
@@ -900,7 +900,7 @@
         btn.innerText = t("addBtn");
       }
       const err = res ? (res.error || t("removeError")) : t("bridgeOffline");
-      showToast("DarkLua", err);
+      showToast("darkLua", err);
     }
   }
 
@@ -968,7 +968,7 @@
         headerBtn.dataset.status = "managed";
         headerBtn.onclick = (e) => {
           e.preventDefault();
-          showToast("DarkLua", t("alreadyAddedToast"));
+          showToast("darkLua", t("alreadyAddedToast"));
         };
         if (window.__DarkLuaPendingRestart === String(appid)) {
           ensureRestartButton(headerTarget, headerBtn);

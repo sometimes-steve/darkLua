@@ -1,4 +1,4 @@
-/* DarkLua in-Steam UI Styles */
+/* darkLua in-Steam UI Styles */
 :root {
   --darklua-accent: #38bdf8;
   --darklua-accent-glow: rgba(56, 189, 248, 0.35);
@@ -277,7 +277,7 @@
   transition: width 0.3s ease;
 }
 
-/* Quadratino con logo DarkLua affianco al blocco del carrello */
+/* Quadratino con logo darkLua affianco al blocco del carrello */
 .darklua-store-header-btn {
   display: inline-flex !important;
   align-items: center !important;
@@ -320,7 +320,7 @@
   pointer-events: none !important;
 }
 
-/* Modale overlay DarkLua */
+/* Modale overlay darkLua */
 .darklua-modal-overlay {
   position: fixed;
   inset: 0;

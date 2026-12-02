@@ -49,7 +49,7 @@ pub async fn search_catalog(
 
     let res = client
         .get(&url)
-        .header("User-Agent", "DarkLua/1.0")
+        .header("User-Agent", "darkLua/1.0")
         .send()
         .await?;
     let search_res: StoreSearchResponse = res
@@ -153,7 +153,7 @@ pub async fn fetch_app_details(
     );
     let res = client
         .get(&url)
-        .header("User-Agent", "DarkLua/1.0")
+        .header("User-Agent", "darkLua/1.0")
         .send()
         .await
         .ok()?;

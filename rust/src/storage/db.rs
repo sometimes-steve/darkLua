@@ -1,4 +1,4 @@
-//! Unified SQLite storage engine in WAL mode for DarkLua state.
+//! Unified SQLite storage engine in WAL mode for darkLua state.
 //!
 //! Stores settings, applied fixes, download queue history, Lua vault snapshots,
 //! update tracking status, and Steam Store catalog cache in atomic transactions,
@@ -25,7 +25,7 @@ pub enum DbError {
     Path(#[from] crate::util::paths::PathError),
 }
 
-/// Default settings matching the DarkLua Steam UI and daemon specification.
+/// Default settings matching the darkLua Steam UI and daemon specification.
 pub fn default_settings() -> Map<String, Value> {
     let mut m = Map::new();
     m.insert("dns_mode".into(), json!("auto"));

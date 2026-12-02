@@ -1,7 +1,7 @@
 # ==============================================================================
-# DarkLua - Windows installer (PowerShell)
+# darkLua - Windows installer (PowerShell)
 # ==============================================================================
-# Installs the native Rust binary to %APPDATA%\DarkLua\bin\darklua.exe, adds it to the
+# Installs the native Rust binary to %APPDATA%\darkLua\bin\darklua.exe, adds it to the
 # user PATH, enables the Steam CEF hook + background bridge, and runs diagnostics.
 #
 # Usage:   powershell -ExecutionPolicy Bypass -File .\install.ps1 [-FromSource] [-Binary <path>]
@@ -13,12 +13,12 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
-function Info($m)    { Write-Host "[DarkLua] $m" -ForegroundColor Cyan }
-function Ok($m)      { Write-Host "[DarkLua] OK  $m" -ForegroundColor Green }
-function Warn($m)    { Write-Host "[DarkLua] !   $m" -ForegroundColor Yellow }
-function Fail($m)    { Write-Host "[DarkLua] ERR $m" -ForegroundColor Red; exit 1 }
+function Info($m)    { Write-Host "[darkLua] $m" -ForegroundColor Cyan }
+function Ok($m)      { Write-Host "[darkLua] OK  $m" -ForegroundColor Green }
+function Warn($m)    { Write-Host "[darkLua] !   $m" -ForegroundColor Yellow }
+function Fail($m)    { Write-Host "[darkLua] ERR $m" -ForegroundColor Red; exit 1 }
 
-$InstallDir = Join-Path $env:APPDATA "DarkLua\bin"
+$InstallDir = Join-Path $env:APPDATA "darkLua\bin"
 $Installed  = Join-Path $InstallDir "darklua.exe"
 $ScriptDir  = Split-Path -Parent $MyInvocation.MyCommand.Path
 
@@ -56,7 +56,7 @@ if (-not $Source) {
 
 # 2. Stop a running bridge so the binary can be replaced.
 if (Test-Path $Installed) {
-    Info "Stopping any running DarkLua process before upgrading..."
+    Info "Stopping any running darkLua process before upgrading..."
     Get-Process -Name darklua -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -eq $Installed } | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 500

@@ -1,4 +1,4 @@
-//! HTTP REST and SSE route handlers for the DarkLua bridge daemon.
+//! HTTP REST and SSE route handlers for the darkLua bridge daemon.
 //!
 //! Zero `.unwrap()` on locks or request parsing; blocking FS/SQLite operations
 //! avoid stalling the async runtime.
@@ -529,7 +529,7 @@ pub async fn remove_game(
     Json(json!({
         "ok": true,
         "appid": target_id,
-        "message": format!("{name} removed from DarkLua"),
+        "message": format!("{name} removed from darkLua"),
     }))
     .into_response()
 }

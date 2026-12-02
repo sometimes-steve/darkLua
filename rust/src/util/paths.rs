@@ -1,4 +1,4 @@
-//! Steam and DarkLua filesystem paths on Windows.
+//! Steam and darkLua filesystem paths on Windows.
 //!
 //! All paths derive from an explicit `DarkLuaPaths` root so both production code and isolated
 //! tests operate without mutating the user's real profile or Steam install.
@@ -13,7 +13,7 @@ pub enum PathError {
     InsecureRelativePath(String),
 }
 
-/// Complete set of filesystem paths used by DarkLua.
+/// Complete set of filesystem paths used by darkLua.
 #[derive(Debug, Clone)]
 pub struct DarkLuaPaths {
     home: PathBuf,
@@ -48,9 +48,9 @@ impl DarkLuaPaths {
         &self.home
     }
 
-    /// `%APPDATA%\DarkLua`: settings, database, token, vault.
+    /// `%APPDATA%\darkLua`: settings, database, token, vault.
     pub fn support_dir(&self) -> PathBuf {
-        self.home.join("AppData/Roaming/DarkLua")
+        self.home.join("AppData/Roaming/darkLua")
     }
 
     pub fn bin_dir(&self) -> PathBuf {
@@ -62,7 +62,7 @@ impl DarkLuaPaths {
     }
 
     pub fn logs_dir(&self) -> PathBuf {
-        self.home.join("AppData/Local/DarkLua/Logs")
+        self.home.join("AppData/Local/darkLua/Logs")
     }
 
     /// Per-user Startup folder (autostart launchers live here).
@@ -111,7 +111,7 @@ impl DarkLuaPaths {
         self.support_dir().join(format!("update_{appid}.lock"))
     }
 
-    /// DarkLua's own store for depot key caches, staged manifests and managed-game state.
+    /// darkLua's own store for depot key caches, staged manifests and managed-game state.
     pub fn store_dir(&self) -> PathBuf {
         self.support_dir().join("store")
     }

@@ -119,7 +119,7 @@ pub async fn fetch_collections(
     let url = format!("https://lua.tools/collections?sort={safe_sort}");
     if let Ok(resp) = client
         .get(&url)
-        .header("User-Agent", "Mozilla/5.0 DarkLua/1.0")
+        .header("User-Agent", "Mozilla/5.0 darkLua/1.0")
         .timeout(Duration::from_secs(8))
         .send()
         .await
@@ -184,7 +184,7 @@ pub async fn fetch_collection_details(
 
     if let Ok(resp) = client
         .get(&url)
-        .header("User-Agent", "Mozilla/5.0 DarkLua/1.0")
+        .header("User-Agent", "Mozilla/5.0 darkLua/1.0")
         .timeout(Duration::from_secs(8))
         .send()
         .await

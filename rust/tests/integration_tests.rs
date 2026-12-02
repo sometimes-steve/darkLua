@@ -1,4 +1,4 @@
-//! End-to-end integration tests for DarkLua 100% Rust engine and Axum bridge daemon.
+//! End-to-end integration tests for darkLua 100% Rust engine and Axum bridge daemon.
 
 use std::collections::HashMap;
 use std::fs;

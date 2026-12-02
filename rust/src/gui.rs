@@ -149,7 +149,7 @@ async fn api_state(State(st): State<Arc<GuiState>>) -> impl IntoResponse {
     }))
 }
 
-/// Copies this executable into `%APPDATA%\DarkLua\bin` and adds that folder to the user PATH.
+/// Copies this executable into `%APPDATA%\darkLua\bin` and adds that folder to the user PATH.
 async fn api_install(State(st): State<Arc<GuiState>>) -> impl IntoResponse {
     let paths = st.paths.clone();
     let res = tokio::task::spawn_blocking(move || -> Result<String, String> {
@@ -398,7 +398,7 @@ pub async fn run_gui(
         .await
         .map_err(|e| format!("cannot listen on {addr} (is the GUI already open?): {e}"))?;
     let url = format!("http://127.0.0.1:{port}/#{gui_token}");
-    println!("DarkLua GUI running at http://127.0.0.1:{port}/ (close this window or press Ctrl+C to quit)");
+    println!("darkLua GUI running at http://127.0.0.1:{port}/ (close this window or press Ctrl+C to quit)");
     if open {
         open_window(&url);
         // Quit when the window is closed: the page polls every ~1.5s, so 20s of silence after

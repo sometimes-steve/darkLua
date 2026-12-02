@@ -121,7 +121,7 @@ pub fn enable_hook(paths: &DarkLuaPaths) -> Value {
     })
 }
 
-/// Removes Steam CEF markers created by DarkLua and deletes the bridge autostart launcher.
+/// Removes Steam CEF markers created by darkLua and deletes the bridge autostart launcher.
 pub fn disable_hook(paths: &DarkLuaPaths) -> Value {
     let mut manifest: HookManifest = fs::read_to_string(paths.hook_manifest_path())
         .ok()
@@ -682,7 +682,7 @@ pub async fn check_stale_client_licenses(
             .last_notify
             .is_none_or(|t| now.duration_since(t).as_secs() >= NOTIFY_COOLDOWN_SECS);
         if should {
-            notify("DarkLua", msg);
+            notify("darkLua", msg);
             st.last_notify = Some(now);
         }
     };
@@ -698,7 +698,7 @@ pub async fn check_stale_client_licenses(
         if st.consecutive_restarts >= MAX_STALE_RESTARTS {
             drop(st);
             notify_throttled(
-                "Steam is using outdated licenses: restart it manually (Restart Steam button in DarkLua banner).",
+                "Steam is using outdated licenses: restart it manually (Restart Steam button in darkLua banner).",
             );
             return Some(json!({"stale": stale, "restarted": false, "reason": "limit"}));
         }
@@ -721,13 +721,13 @@ pub async fn check_stale_client_licenses(
 
     if !auto_restart {
         notify_throttled(
-            "Steam is using outdated licenses: restart it to launch games (Restart Steam button in DarkLua banner).",
+            "Steam is using outdated licenses: restart it to launch games (Restart Steam button in darkLua banner).",
         );
         return Some(json!({"stale": stale, "restarted": false, "reason": "setting_off"}));
     }
 
     notify(
-        "DarkLua",
+        "darkLua",
         "Outdated Steam licenses: restarting Steam automatically to apply them.",
     );
     restart_steam(paths, auto_up).await;
@@ -1064,7 +1064,7 @@ pub async fn handle_rpc_request(
             json!({
                 "ok": true,
                 "appid": target_id,
-                "message": format!("{g_name} removed from DarkLua"),
+                "message": format!("{g_name} removed from darkLua"),
             })
         }
         "/queue" => dl_queue.get_status(),

@@ -166,7 +166,7 @@ async fn check_manifest_api_status(
     let status_url = format!("{base_url}/api/v1/status/{appid}");
     let Ok(res) = client
         .get(&status_url)
-        .header("User-Agent", "DarkLua/1.0")
+        .header("User-Agent", "darkLua/1.0")
         .header("Authorization", format!("Bearer {key}"))
         .header("X-API-Key", key)
         .timeout(Duration::from_secs(5))
@@ -354,7 +354,7 @@ pub async fn fetch_depot_manifest(
         if let Ok(blob) = download_bounded(
             client,
             &url,
-            "DarkLua/1.0",
+            "darkLua/1.0",
             key,
             Duration::from_secs(12),
             MAX_MANIFEST_BYTES,
@@ -379,7 +379,7 @@ async fn fetch_from_sushi_candidates(client: &reqwest::Client, appid: u32) -> Ve
         let bytes = download_bounded(
             client,
             &primary_url,
-            "DarkLua/1.0",
+            "darkLua/1.0",
             None,
             Duration::from_secs(15),
             MAX_ZIP_BYTES,
@@ -393,7 +393,7 @@ async fn fetch_from_sushi_candidates(client: &reqwest::Client, appid: u32) -> Ve
         let bytes = download_bounded(
             client,
             &alt_url,
-            "DarkLua/1.0",
+            "darkLua/1.0",
             None,
             Duration::from_secs(15),
             MAX_ZIP_BYTES,
@@ -442,7 +442,7 @@ async fn fetch_from_manifest_api(
     let bytes = download_bounded(
         client,
         &url,
-        "DarkLua/1.0",
+        "darkLua/1.0",
         Some(key),
         Duration::from_secs(25),
         MAX_ZIP_BYTES,
@@ -940,7 +940,7 @@ pub fn extract_zip_payload(
 }
 
 /// Comments out `setManifestid(...)` lines so the app isn't pinned to an old build,
-/// allowing Steam & DarkLua to track the latest public version.
+/// allowing Steam & darkLua to track the latest public version.
 pub fn comment_out_manifest_pins(lua: &str) -> String {
     let re = re_manifest_pin();
     let had_trailing_nl = lua.ends_with('\n');

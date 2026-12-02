@@ -1,14 +1,14 @@
 # ==============================================================================
-# DarkLua - Windows uninstaller (PowerShell)
+# darkLua - Windows uninstaller (PowerShell)
 # ==============================================================================
 # Disables the Steam CEF hook, removes Startup-folder launchers, stops the bridge,
-# removes the binary and PATH entry. Your settings/vault in %APPDATA%\DarkLua remain.
+# removes the binary and PATH entry. Your settings/vault in %APPDATA%\darkLua remain.
 # ==============================================================================
 $ErrorActionPreference = "Continue"
-$InstallDir = Join-Path $env:APPDATA "DarkLua\bin"
+$InstallDir = Join-Path $env:APPDATA "darkLua\bin"
 $Installed  = Join-Path $InstallDir "darklua.exe"
 
-Write-Host "[DarkLua] Uninstalling DarkLua..." -ForegroundColor Yellow
+Write-Host "[darkLua] Uninstalling darkLua..." -ForegroundColor Yellow
 
 if (Test-Path $Installed) {
     & $Installed steam-hook disable
@@ -31,5 +31,5 @@ if ($userPath) {
     [Environment]::SetEnvironmentVariable("Path", ($kept -join ";"), "User")
 }
 
-Write-Host "[DarkLua] OK  DarkLua uninstalled." -ForegroundColor Green
-Write-Host "Your settings/vault remain in $env:APPDATA\DarkLua (remove manually if desired)."
+Write-Host "[darkLua] OK  darkLua uninstalled." -ForegroundColor Green
+Write-Host "Your settings/vault remain in $env:APPDATA\darkLua (remove manually if desired)."
