@@ -126,9 +126,7 @@
 ██║  ██║██╔══██║██╔══██╗██╔═██╗ ██║     ██║   ██║██╔══██║
 ██████╔╝██║  ██║██║  ██║██║  ██╗███████╗╚██████╔╝██║  ██║
 ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝╚══════╝ ╚═════╝ ╚═╝  ╚═╝</pre>
-<div class="tagline">░▒▓█ <b>STEAM LIBRARY MANAGER</b> :: <i>WINDOWS EDITION</i> :: <b>CONTROL PANEL</b> █▓▒░</div>
 <canvas id="copper"></canvas>
-<div class="status"><span>SYS: <span class="v" id="ver">v?</span></span><span>LINK: <span class="pill" id="conn">connecting</span></span></div>
 
 <!-- 01 INSTALL -->
 <section class="win" id="c-install">
@@ -244,7 +242,7 @@ const VGA = ["#aa0000","#ff5555","#ffff55","#55ff55","#55ffff","#5555ff","#aa00a
 /* sine scroller */
 (function () {
   const c = document.getElementById("scroller"), x = c.getContext("2d");
-  const TXT = "   *** darkLua :: WINDOWS EDITION ***   INSTALL  >  HOOK  >  BRIDGE  >  STEAM  >  ADD  >  DOWNLOAD   ::   "
+  const TXT = "   *** darkLua ***   INSTALL  >  HOOK  >  BRIDGE  >  STEAM  >  ADD  >  DOWNLOAD   ::   "
     + "TYPE AN APPID OR A NAME, PICK THE GAME, HIT ADD, THEN DOWNLOAD   ::   RESPECT THE BITS   ***   ";
   let off = 0, t = 0; const CW = 16;
   function size() { c.width = c.clientWidth; c.height = 46; x.font = "bold 22px " + getComputedStyle(document.body).fontFamily; x.textBaseline = "middle"; }
@@ -308,8 +306,8 @@ function withBusy(key, btn, fn) {
 /* ---------- state ---------- */
 async function refresh() {
   const s = await api("/state");
-  if (!s.ok) { pill("conn", "disconnected", "bad"); return; }
-  S = s; pill("conn", "connected", "ok"); $("ver").textContent = "v" + s.version;
+  if (!s.ok) return;
+  S = s;
 
   pill("p-install", s.installed ? "installed" : "not installed", s.installed ? "ok" : "warn");
   $("b-install").textContent = s.installed ? "Reinstall" : "Install";
@@ -454,7 +452,7 @@ async function loop() {
   setTimeout(loop, 1500);
 }
 setBar(0);
-if (!TOKEN) { pill("conn", "missing token - reopen with darklua gui", "bad"); } else { loop(); }
+if (TOKEN) loop();
 </script>
 </body>
 </html>
