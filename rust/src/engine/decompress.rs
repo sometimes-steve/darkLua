@@ -98,16 +98,24 @@ pub fn decompress_chunk(plain: &[u8]) -> Result<Vec<u8>, DecompressError> {
 }
 
 fn decompress_vsza(plain: &[u8]) -> Result<Vec<u8>, DecompressError> {
-    // VSZa header is 8 bytes, footer is 11 bytes ending with "zsv"
+    // Layout: "VSZa" + header_crc(4) + one zstd frame + footer + "zsv".
+    // The footer is `crc(4) + size(4) + "zsv"` (11 bytes) in older/synthetic chunks, but real
+    // Steam CDN chunks carry 4 extra bytes before the magic (15 bytes), so the zstd stream must
+    // be decoded as a single frame and any trailing footer bytes ignored.
     if plain.len() < 8 + 11 || !plain.ends_with(b"zsv") {
         return Err(DecompressError::MalformedVSZa);
     }
 
-    let footer_start = plain.len() - 11;
-    let out_crc = read_u32_le(&plain[footer_start..footer_start + 4])
-        .ok_or(DecompressError::MalformedVSZa)?;
-    let out_size = read_i32_le(&plain[footer_start + 4..footer_start + 8])
-        .ok_or(DecompressError::MalformedVSZa)?;
+    let header_crc = read_u32_le(&plain[4..8]).ok_or(DecompressError::MalformedVSZa)?;
+    let n = plain.len();
+    // Size field: [n-7..n-3] in the 11-byte footer, [n-11..n-7] in the 15-byte footer.
+    let size_11 = read_i32_le(&plain[n - 7..n - 3]).ok_or(DecompressError::MalformedVSZa)?;
+    let size_15 = if n >= 8 + 15 {
+        read_i32_le(&plain[n - 11..n - 7]).ok_or(DecompressError::MalformedVSZa)?
+    } else {
+        0
+    };
+    let out_size = if size_11 != 0 { size_11 } else { size_15 };
     if out_size < 0 {
         return Err(DecompressError::MalformedVSZa);
     }
@@ -116,8 +124,15 @@ fn decompress_vsza(plain: &[u8]) -> Result<Vec<u8>, DecompressError> {
         return Err(DecompressError::DecompressionBomb(expected_size));
     }
 
-    let payload = &plain[8..footer_start];
-    let decoder = zstd::stream::read::Decoder::new(Cursor::new(payload))?;
+    // CRC: the header carries it in real chunks; fall back to the 11-byte footer's CRC.
+    let out_crc = if header_crc != 0 {
+        header_crc
+    } else {
+        read_u32_le(&plain[n - 11..n - 7]).ok_or(DecompressError::MalformedVSZa)?
+    };
+
+    let payload = &plain[8..n - 3];
+    let decoder = zstd::stream::read::Decoder::new(Cursor::new(payload))?.single_frame();
     let cap = if expected_size > 0 {
         expected_size.min(4 * 1024 * 1024)
     } else {
@@ -285,6 +300,24 @@ mod tests {
 
         let decompressed = decompress_chunk(&vsza).expect("vsza decompression failed");
         assert_eq!(decompressed, original);
+    }
+
+    #[test]
+    fn vsza_real_cdn_layout_with_15_byte_footer() {
+        let original = vec![0x5Au8; 4096];
+        let compressed = zstd::encode_all(Cursor::new(&original[..]), 3).unwrap();
+        let crc = crc32fast::hash(&original);
+
+        let mut vsza = Vec::new();
+        vsza.extend_from_slice(b"VSZa");
+        vsza.extend_from_slice(&crc.to_le_bytes()); // header CRC
+        vsza.extend_from_slice(&compressed);
+        vsza.extend_from_slice(&crc.to_le_bytes()); // footer CRC
+        vsza.extend_from_slice(&(original.len() as i32).to_le_bytes());
+        vsza.extend_from_slice(&[0u8; 4]); // extra footer bytes seen on real chunks
+        vsza.extend_from_slice(b"zsv");
+
+        assert_eq!(decompress_chunk(&vsza).unwrap(), original);
     }
 
     #[test]
