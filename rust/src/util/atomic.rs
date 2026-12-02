@@ -1,5 +1,4 @@
-//! Atomic file writes (unique temp file + mode-at-creation + fsync + rename)
-//! and kernel-enforced inter-process file locks (`flock`).
+//! Atomic file writes (unique temp file + fsync + rename) and inter-process file locks.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -7,25 +6,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-#[cfg(unix)]
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-#[cfg(unix)]
-use std::os::unix::io::AsRawFd;
-
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Writes `data` atomically to `path`:
-/// 1. Ensures parent directory exists.
-/// 2. Creates a unique temporary file in the same directory with `create_new(true)`
-///    and restrictive permissions from creation (preventing permissions TOCTOU).
-/// 3. Writes all bytes and calls `sync_all()` (`fsync`).
-/// 4. Atomically replaces `path` via `fs::rename`.
-/// 5. Unlinks the temp file on any error.
-pub fn atomic_write<P: AsRef<Path>>(
-    path: P,
-    data: &[u8],
-    mode: Option<u32>,
-) -> io::Result<()> {
+/// 1. Ensures the parent directory exists.
+/// 2. Creates a unique temporary file in the same directory with `create_new(true)`.
+/// 3. Writes all bytes and calls `sync_all()`.
+/// 4. Replaces `path` via `fs::rename`.
+/// 5. Removes the temp file on any error.
+pub fn atomic_write<P: AsRef<Path>>(path: P, data: &[u8]) -> io::Result<()> {
     let target = path.as_ref();
     let parent = target.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
@@ -33,9 +22,8 @@ pub fn atomic_write<P: AsRef<Path>>(
     let file_name = target
         .file_name()
         .and_then(|n| n.to_str())
-        .unwrap_or("maclua");
+        .unwrap_or("darklua");
     let pid = std::process::id();
-    let effective_mode = mode.unwrap_or(0o600);
 
     let mut last_err = None;
     for _ in 0..32 {
@@ -43,34 +31,17 @@ pub fn atomic_write<P: AsRef<Path>>(
         let mut rnd = [0u8; 4];
         let _ = getrandom::getrandom(&mut rnd);
         let rnd_hex = hex::encode(rnd);
-        let tmp_name = format!(".{file_name}.{pid}.{seq}.{rnd_hex}.tmp");
-        let tmp_path = parent.join(tmp_name);
+        let tmp_path = parent.join(format!(".{file_name}.{pid}.{seq}.{rnd_hex}.tmp"));
 
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        opts.mode(effective_mode);
-
-        match opts.open(&tmp_path) {
+        match OpenOptions::new().write(true).create_new(true).open(&tmp_path) {
             Ok(mut file) => {
-                let write_res = (|| -> io::Result<()> {
-                    file.write_all(data)?;
-                    file.sync_all()?;
-                    #[cfg(unix)]
-                    if let Some(m) = mode {
-                        // Explicitly apply requested mode regardless of process umask.
-                        file.set_permissions(fs::Permissions::from_mode(m))?;
-                    }
-                    Ok(())
-                })();
-
+                let write_res = file.write_all(data).and_then(|_| file.sync_all());
                 drop(file);
 
                 if let Err(e) = write_res {
                     let _ = fs::remove_file(&tmp_path);
                     return Err(e);
                 }
-
                 if let Err(e) = fs::rename(&tmp_path, target) {
                     let _ = fs::remove_file(&tmp_path);
                     return Err(e);
@@ -93,17 +64,8 @@ pub fn atomic_write<P: AsRef<Path>>(
     }))
 }
 
-/// Ensures a directory exists with restricted permissions (`0o700` on Unix).
-pub fn ensure_private_dir<P: AsRef<Path>>(dir: P) -> io::Result<()> {
-    let p = dir.as_ref();
-    fs::create_dir_all(p)?;
-    #[cfg(unix)]
-    fs::set_permissions(p, fs::Permissions::from_mode(0o700))?;
-    Ok(())
-}
-
-/// Exclusive inter-process file lock backed by `flock(LOCK_EX | LOCK_NB)`.
-/// Automatically released when dropped or if the process terminates.
+/// Exclusive inter-process file lock (`LockFileEx` via `File::try_lock`).
+/// Released when dropped or when the process terminates.
 pub struct FileLock {
     _file: File,
     _path: PathBuf,
@@ -118,69 +80,30 @@ impl FileLock {
             fs::create_dir_all(parent)?;
         }
 
-        let mut opts = OpenOptions::new();
-        opts.read(true).write(true).create(true);
-        #[cfg(unix)]
-        opts.mode(0o600);
-        let file = opts.open(&lock_path)?;
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)?;
 
         let deadline = Instant::now() + timeout;
         loop {
-            match try_flock_exclusive(&file) {
-                Ok(true) => {
+            match file.try_lock() {
+                Ok(()) => {
                     return Ok(Some(Self {
                         _file: file,
                         _path: lock_path,
                     }));
                 }
-                Ok(false) => {
+                Err(std::fs::TryLockError::WouldBlock) => {
                     if timeout.is_zero() || Instant::now() >= deadline {
                         return Ok(None);
                     }
                     std::thread::sleep(Duration::from_millis(50));
                 }
-                Err(e) => return Err(e),
+                Err(std::fs::TryLockError::Error(e)) => return Err(e),
             }
-        }
-    }
-}
-
-#[cfg(unix)]
-fn try_flock_exclusive(file: &File) -> io::Result<bool> {
-    let fd = file.as_raw_fd();
-    // SAFETY: `fd` is a valid open file descriptor owned by `file` for the duration of this call.
-    let rc = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) };
-    if rc == 0 {
-        Ok(true)
-    } else {
-        let err = io::Error::last_os_error();
-        if err.raw_os_error() == Some(libc::EWOULDBLOCK)
-            || err.raw_os_error() == Some(libc::EAGAIN)
-        {
-            Ok(false)
-        } else {
-            Err(err)
-        }
-    }
-}
-
-#[cfg(not(unix))]
-fn try_flock_exclusive(file: &File) -> io::Result<bool> {
-    // std's advisory lock maps to LockFileEx on Windows; released when the handle closes.
-    match file.try_lock() {
-        Ok(()) => Ok(true),
-        Err(std::fs::TryLockError::WouldBlock) => Ok(false),
-        Err(std::fs::TryLockError::Error(e)) => Err(e),
-    }
-}
-
-#[cfg(unix)]
-impl Drop for FileLock {
-    fn drop(&mut self) {
-        let fd = self._file.as_raw_fd();
-        // SAFETY: `fd` is still open until `_file` drops after `Drop::drop` finishes.
-        unsafe {
-            libc::flock(fd, libc::LOCK_UN);
         }
     }
 }
@@ -193,7 +116,7 @@ mod tests {
         let mut rnd = [0u8; 6];
         let _ = getrandom::getrandom(&mut rnd);
         let dir = std::env::temp_dir().join(format!(
-            "maclua_atomic_{tag}_{}_{}",
+            "darklua_atomic_{tag}_{}_{}",
             std::process::id(),
             hex::encode(rnd)
         ));
@@ -202,26 +125,14 @@ mod tests {
     }
 
     #[test]
-    fn atomic_write_creates_file_with_exact_mode_and_content() {
+    fn atomic_write_creates_and_replaces_file() {
         let dir = temp_test_dir("write");
         let target = dir.join("secret.txt");
-        atomic_write(&target, b"hello-atomic", Some(0o600)).unwrap();
-
+        atomic_write(&target, b"hello-atomic").unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"hello-atomic");
-        #[cfg(unix)]
-        {
-            let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode, 0o600);
-        }
 
-        // Overwrite atomically
-        atomic_write(&target, b"updated-content", Some(0o644)).unwrap();
+        atomic_write(&target, b"updated-content").unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"updated-content");
-        #[cfg(unix)]
-        {
-            let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode, 0o644);
-        }
 
         let _ = fs::remove_dir_all(&dir);
     }

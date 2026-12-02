@@ -583,12 +583,12 @@ mod tests {
         // Depot "401" (idx 8)
         vdf.push(0x00);
         vdf.extend_from_slice(&8u32.to_le_bytes());
-        // config -> oslist = macos
+        // config -> oslist = windows
         vdf.push(0x00);
         vdf.extend_from_slice(&4u32.to_le_bytes());
         vdf.push(0x01);
         vdf.extend_from_slice(&6u32.to_le_bytes());
-        vdf.extend_from_slice(b"macos\0");
+        vdf.extend_from_slice(b"windows\0");
         vdf.push(0x08);
         // manifests -> public -> gid/size
         vdf.push(0x00);
@@ -651,7 +651,7 @@ mod tests {
         let depots = reader.get_depots(400).expect("depots failed");
         assert_eq!(depots.len(), 1);
         assert_eq!(depots[0].id, 401);
-        assert_eq!(depots[0].oslist.as_deref(), Some("macos"));
+        assert_eq!(depots[0].oslist.as_deref(), Some("windows"));
         assert_eq!(depots[0].gid.as_deref(), Some("987654321"));
         assert_eq!(depots[0].size, Some(123456));
     }

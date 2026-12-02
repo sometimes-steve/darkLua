@@ -1,28 +1,28 @@
-//! Standard Steam, SLSsteam, and MacLua paths on macOS.
+//! Steam and DarkLua filesystem paths on Windows.
 //!
-//! All paths derive from an explicit `MacLuaPaths` root so both production
-//! code and isolated tests operate without mutating the user's real home.
+//! All paths derive from an explicit `DarkLuaPaths` root so both production code and isolated
+//! tests operate without mutating the user's real profile or Steam install.
 
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
 pub enum PathError {
-    #[error("HOME (USERPROFILE on Windows) environment variable is not set or empty")]
+    #[error("USERPROFILE environment variable is not set or empty")]
     HomeNotSet,
     #[error("insecure relative path rejected: {0}")]
     InsecureRelativePath(String),
 }
 
-/// Complete set of macOS filesystem paths used by MacLua.
+/// Complete set of filesystem paths used by DarkLua.
 #[derive(Debug, Clone)]
-pub struct MacLuaPaths {
+pub struct DarkLuaPaths {
     home: PathBuf,
-    /// Explicit Steam root (Windows: discovered from the registry by `from_env` only, so
-    /// paths built with `from_home` - e.g. in tests - never touch a real Steam install).
+    /// Steam install directory discovered from the registry by `from_env` only, so paths built
+    /// with `from_home` (e.g. in tests) never touch a real Steam install.
     steam_root_override: Option<PathBuf>,
 }
 
-impl MacLuaPaths {
+impl DarkLuaPaths {
     /// Creates paths anchored at an explicit home directory (useful for tests).
     pub fn from_home<P: Into<PathBuf>>(home: P) -> Self {
         Self {
@@ -31,21 +31,16 @@ impl MacLuaPaths {
         }
     }
 
-    /// Creates paths anchored at `$HOME`. Fails closed if `$HOME` is unset or empty
-    /// rather than falling back to a shared/world-readable directory.
+    /// Creates paths anchored at `%USERPROFILE%` and discovers the real Steam install.
+    /// Fails closed if `USERPROFILE` is unset or empty.
     pub fn from_env() -> Result<Self, PathError> {
-        let home_var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-        let home = std::env::var_os(home_var)
+        let home = std::env::var_os("USERPROFILE")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .ok_or(PathError::HomeNotSet)?;
-        #[cfg(windows)]
-        let steam_root_override = windows_steam_root();
-        #[cfg(not(windows))]
-        let steam_root_override = None;
         Ok(Self {
             home,
-            steam_root_override,
+            steam_root_override: windows_steam_root(),
         })
     }
 
@@ -53,98 +48,91 @@ impl MacLuaPaths {
         &self.home
     }
 
-    pub fn maclua_support_dir(&self) -> PathBuf {
-        self.home.join(if cfg!(windows) { "AppData/Roaming/MacLua" } else { "Library/Application Support/MacLua" })
+    /// `%APPDATA%\DarkLua`: settings, database, token, vault.
+    pub fn support_dir(&self) -> PathBuf {
+        self.home.join("AppData/Roaming/DarkLua")
     }
 
     pub fn bin_dir(&self) -> PathBuf {
-        self.maclua_support_dir().join("bin")
+        self.support_dir().join("bin")
     }
 
     pub fn installed_binary(&self) -> PathBuf {
-        self.bin_dir().join(if cfg!(windows) { "maclua.exe" } else { "maclua" })
+        self.bin_dir().join("darklua.exe")
     }
 
     pub fn logs_dir(&self) -> PathBuf {
-        self.home.join(if cfg!(windows) { "AppData/Local/MacLua/Logs" } else { "Library/Logs/MacLua" })
+        self.home.join("AppData/Local/DarkLua/Logs")
     }
 
-    /// macOS `~/Library/LaunchAgents`; on Windows the per-user Startup folder.
-    pub fn launch_agents_dir(&self) -> PathBuf {
-        if cfg!(windows) {
-            self.home
-                .join("AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup")
-        } else {
-            self.home.join("Library/LaunchAgents")
-        }
+    /// Per-user Startup folder (autostart launchers live here).
+    pub fn startup_dir(&self) -> PathBuf {
+        self.home
+            .join("AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup")
     }
 
     pub fn db_path(&self) -> PathBuf {
-        self.maclua_support_dir().join("maclua.db")
+        self.support_dir().join("darklua.db")
     }
 
     pub fn token_path(&self) -> PathBuf {
-        self.maclua_support_dir().join("bridge_token")
+        self.support_dir().join("bridge_token")
     }
 
     pub fn vault_dir(&self) -> PathBuf {
-        self.maclua_support_dir().join("vault")
+        self.support_dir().join("vault")
     }
 
     pub fn config_json_path(&self) -> PathBuf {
-        self.maclua_support_dir().join("config.json")
+        self.support_dir().join("config.json")
     }
 
     pub fn settings_json_path(&self) -> PathBuf {
-        self.maclua_support_dir().join("settings.json")
+        self.support_dir().join("settings.json")
     }
 
     pub fn updates_json_path(&self) -> PathBuf {
-        self.maclua_support_dir().join("updates.json")
+        self.support_dir().join("updates.json")
     }
 
     pub fn hook_manifest_path(&self) -> PathBuf {
-        self.maclua_support_dir().join("hook_manifest.json")
+        self.support_dir().join("hook_manifest.json")
     }
 
     pub fn collections_cache_path(&self) -> PathBuf {
-        self.maclua_support_dir().join("collections_cache.json")
+        self.support_dir().join("collections_cache.json")
     }
 
     pub fn ensure_lock_path(&self) -> PathBuf {
-        self.maclua_support_dir().join("ensure.lock")
+        self.support_dir().join("ensure.lock")
     }
 
     pub fn update_lock_path(&self, appid: u32) -> PathBuf {
-        self.maclua_support_dir()
-            .join(format!("update_{appid}.lock"))
+        self.support_dir().join(format!("update_{appid}.lock"))
     }
 
-    pub fn sls_dir(&self) -> PathBuf {
-        self.home.join(if cfg!(windows) { "AppData/Roaming/SLSsteam" } else { "Library/Application Support/SLSsteam" })
+    /// DarkLua's own store for depot key caches, staged manifests and managed-game state.
+    pub fn store_dir(&self) -> PathBuf {
+        self.support_dir().join("store")
     }
 
-    pub fn sls_cache_dir(&self) -> PathBuf {
-        self.sls_dir().join("cache")
+    pub fn key_cache_dir(&self) -> PathBuf {
+        self.store_dir().join("cache")
     }
 
-    pub fn sls_manifests_dir(&self) -> PathBuf {
-        self.sls_dir().join("manifests")
+    pub fn manifest_store_dir(&self) -> PathBuf {
+        self.store_dir().join("manifests")
     }
 
     pub fn managed_state_path(&self) -> PathBuf {
-        self.sls_dir().join(".managed.json")
+        self.store_dir().join(".managed.json")
     }
 
     pub fn steam_root(&self) -> PathBuf {
         if let Some(p) = &self.steam_root_override {
             return p.clone();
         }
-        self.home.join(if cfg!(windows) {
-            "Steam"
-        } else {
-            "Library/Application Support/Steam"
-        })
+        self.home.join("Steam")
     }
 
     pub fn steamapps_dir(&self) -> PathBuf {
@@ -200,25 +188,14 @@ impl MacLuaPaths {
         self.steam_config_dir().join("loginusers.vdf")
     }
 
-    /// All candidate locations where Steam checks `.cef-enable-remote-debugging`.
+    /// Locations where Steam checks for the `.cef-enable-remote-debugging` marker.
     pub fn cef_marker_candidates(&self) -> Vec<PathBuf> {
-        if cfg!(windows) {
-            return vec![self.steam_root().join(".cef-enable-remote-debugging")];
-        }
-        vec![
-            self.steam_root().join(".cef-enable-remote-debugging"),
-            self.steam_root()
-                .join("Steam.AppBundle/Steam/Contents/MacOS/.cef-enable-remote-debugging"),
-            self.home
-                .join(".steam/steam/.cef-enable-remote-debugging"),
-            PathBuf::from("/Applications/Steam.app/Contents/MacOS/.cef-enable-remote-debugging"),
-        ]
+        vec![self.steam_root().join(".cef-enable-remote-debugging")]
     }
 }
 
 /// Locates the Steam install directory on Windows: registry (`HKCU\Software\Valve\Steam`),
 /// then the default Program Files locations.
-#[cfg(windows)]
 fn windows_steam_root() -> Option<PathBuf> {
     use std::process::Command;
     if let Ok(out) = Command::new("reg")
@@ -291,9 +268,9 @@ pub fn safe_join_relative(base: &Path, untrusted_rel: &str) -> Result<PathBuf, P
     Ok(base.join(rel))
 }
 
-/// Convenience helper returning default paths from `$HOME`.
-pub fn default_paths() -> Result<MacLuaPaths, PathError> {
-    MacLuaPaths::from_env()
+/// Convenience helper returning default paths from `%USERPROFILE%`.
+pub fn default_paths() -> Result<DarkLuaPaths, PathError> {
+    DarkLuaPaths::from_env()
 }
 
 #[cfg(test)]
@@ -303,8 +280,8 @@ mod tests {
     #[test]
     fn normalize_relative_path_accepts_normal_and_windows_separators() {
         assert_eq!(
-            normalize_relative_path(r"Contents\MacOS\Game").unwrap(),
-            PathBuf::from("Contents/MacOS/Game")
+            normalize_relative_path(r"bin\x64\Game.exe").unwrap(),
+            PathBuf::from("bin/x64/Game.exe")
         );
         assert_eq!(
             normalize_relative_path("./data//file.bin").unwrap(),

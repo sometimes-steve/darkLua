@@ -3,7 +3,7 @@
 //! Ensures arbitrary/corrupted/adversarial inputs NEVER panic, overflow, or OOM
 //! across `bkv`, `keyvalues`, `manifest`, `decompress`, `cipher`, `appinfo`, `lua`, and `sources`.
 
-use maclua::engine::{appinfo, bkv, cipher, decompress, keyvalues, lua, manifest, sources};
+use darklua::engine::{appinfo, bkv, cipher, decompress, keyvalues, lua, manifest, sources};
 
 fn xorshift64(state: &mut u64) -> u64 {
     let mut x = *state;

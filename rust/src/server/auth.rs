@@ -20,8 +20,8 @@ use subtle::ConstantTimeEq;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::server::routes::AppState;
-use crate::util::atomic::{atomic_write, ensure_private_dir};
-use crate::util::paths::MacLuaPaths;
+use crate::util::atomic::atomic_write;
+use crate::util::paths::DarkLuaPaths;
 
 pub const TOKEN_LEN: usize = 64; // 32 random bytes hex-encoded
 
@@ -34,7 +34,7 @@ pub enum AuthError {
 }
 
 /// Reads or cryptographically generates the 32-byte hex bridge token with atomic `0600` permissions.
-pub fn get_or_create_token(paths: &MacLuaPaths) -> Result<String, AuthError> {
+pub fn get_or_create_token(paths: &DarkLuaPaths) -> Result<String, AuthError> {
     let path = paths.token_path();
     if let Ok(content) = std::fs::read_to_string(&path) {
         let trimmed = content.trim();
@@ -43,17 +43,17 @@ pub fn get_or_create_token(paths: &MacLuaPaths) -> Result<String, AuthError> {
         }
     }
 
-    ensure_private_dir(paths.maclua_support_dir())?;
+    std::fs::create_dir_all(paths.support_dir())?;
 
     let mut bytes = [0u8; 32];
     getrandom::getrandom(&mut bytes).map_err(|e| AuthError::RandomFailed(e.to_string()))?;
 
     let token = hex::encode(bytes);
-    atomic_write(&path, token.as_bytes(), Some(0o600))?;
+    atomic_write(&path, token.as_bytes())?;
     Ok(token)
 }
 
-/// Creates a CORS layer restricted to Steam Store and local MacLua origins.
+/// Creates a CORS layer restricted to Steam Store and local DarkLua origins.
 pub fn cors_layer() -> CorsLayer {
     let allowed_origins = [
         HeaderValue::from_static("https://store.steampowered.com"),
@@ -68,7 +68,7 @@ pub fn cors_layer() -> CorsLayer {
         .allow_headers([
             axum::http::header::CONTENT_TYPE,
             axum::http::header::AUTHORIZATION,
-            HeaderName::from_static("x-maclua-token"),
+            HeaderName::from_static("x-darklua-token"),
         ])
 }
 
@@ -81,7 +81,7 @@ pub fn constant_time_eq(a: &str, b: &str) -> bool {
     bool::from(a_bytes.ct_eq(b_bytes))
 }
 
-/// Axum middleware enforcing `X-MacLua-Token` on protected endpoints (and `?token=` on `/events` SSE only).
+/// Axum middleware enforcing `X-DarkLua-Token` on protected endpoints (and `?token=` on `/events` SSE only).
 pub async fn auth_middleware(
     State(state): State<Arc<AppState>>,
     req: Request,
@@ -94,7 +94,7 @@ pub async fn auth_middleware(
 
     let expected = state.token.as_str();
 
-    if let Some(token_header) = req.headers().get("x-maclua-token") {
+    if let Some(token_header) = req.headers().get("x-darklua-token") {
         if let Ok(token_str) = token_header.to_str() {
             if constant_time_eq(token_str, expected) {
                 return next.run(req).await;
@@ -137,24 +137,13 @@ mod tests {
     fn get_or_create_token_is_persistent_and_private() {
         let mut rnd = [0u8; 6];
         let _ = getrandom::getrandom(&mut rnd);
-        let home = std::env::temp_dir().join(format!("maclua_auth_{}", hex::encode(rnd)));
-        let paths = MacLuaPaths::from_home(&home);
+        let home = std::env::temp_dir().join(format!("darklua_auth_{}", hex::encode(rnd)));
+        let paths = DarkLuaPaths::from_home(&home);
 
         let t1 = get_or_create_token(&paths).unwrap();
         assert_eq!(t1.len(), TOKEN_LEN);
         let t2 = get_or_create_token(&paths).unwrap();
         assert_eq!(t1, t2);
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(paths.token_path())
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777;
-            assert_eq!(mode, 0o600);
-        }
 
         let _ = std::fs::remove_dir_all(&home);
     }

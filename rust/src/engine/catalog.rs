@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::appinfo;
 use crate::storage::db::{CachedAppInfo, Database};
-use crate::util::paths::MacLuaPaths;
+use crate::util::paths::DarkLuaPaths;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchHit {
@@ -39,7 +39,7 @@ pub fn cover_url(appid: u32) -> String {
 pub async fn search_catalog(
     client: &reqwest::Client,
     query: &str,
-    paths: Option<&MacLuaPaths>,
+    paths: Option<&DarkLuaPaths>,
     db: Option<&parking_lot::Mutex<Database>>,
 ) -> Result<Vec<SearchHit>, reqwest::Error> {
     let url = format!(
@@ -49,7 +49,7 @@ pub async fn search_catalog(
 
     let res = client
         .get(&url)
-        .header("User-Agent", "MacLua/1.0")
+        .header("User-Agent", "DarkLua/1.0")
         .send()
         .await?;
     let search_res: StoreSearchResponse = res
@@ -97,7 +97,7 @@ pub async fn search_catalog(
 pub async fn resolve_name(
     client: &reqwest::Client,
     appid: u32,
-    paths: Option<&MacLuaPaths>,
+    paths: Option<&DarkLuaPaths>,
     db: Option<&parking_lot::Mutex<Database>>,
 ) -> Option<String> {
     if let Some(name) = resolve_name_local(appid, paths, db) {
@@ -112,7 +112,7 @@ pub async fn resolve_name(
 /// Resolves an app's display name locally without network I/O (`appinfo.vdf` -> SQLite cache).
 pub fn resolve_name_local(
     appid: u32,
-    paths: Option<&MacLuaPaths>,
+    paths: Option<&DarkLuaPaths>,
     db: Option<&parking_lot::Mutex<Database>>,
 ) -> Option<String> {
     if let Some(p) = paths {
@@ -153,7 +153,7 @@ pub async fn fetch_app_details(
     );
     let res = client
         .get(&url)
-        .header("User-Agent", "MacLua/1.0")
+        .header("User-Agent", "DarkLua/1.0")
         .send()
         .await
         .ok()?;
@@ -219,7 +219,7 @@ pub async fn fetch_app_details(
 pub async fn resolve_parent(
     client: &reqwest::Client,
     appid: u32,
-    paths: Option<&MacLuaPaths>,
+    paths: Option<&DarkLuaPaths>,
     db: Option<&parking_lot::Mutex<Database>>,
 ) -> Option<u32> {
     if let Some(p) = paths {

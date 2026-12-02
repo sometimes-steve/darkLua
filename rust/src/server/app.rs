@@ -1,4 +1,4 @@
-//! Axum web application setup and background daemon loops for MacLua.
+//! Axum web application setup and background daemon loops for DarkLua.
 //!
 //! Spawns two cooperative async tasks alongside the localhost HTTP bridge:
 //! 1. Tab RPC + Steam UI injector loop (adaptive 150ms when CEF is open, 1s idle backoff).
@@ -21,7 +21,7 @@ use crate::server::auth::{auth_middleware, cors_layer, get_or_create_token};
 use crate::server::cdp;
 use crate::server::routes::{self, AppState};
 use crate::storage::db::Database;
-use crate::util::paths::MacLuaPaths;
+use crate::util::paths::DarkLuaPaths;
 
 pub fn build_app(state: Arc<AppState>) -> Router {
     Router::new()
@@ -52,10 +52,6 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/queue", get(routes::queue_status))
         .route("/cancel", post(routes::cancel_download))
         .route("/remove", post(routes::remove_game))
-        .route("/notproton/status", get(routes::notproton_status))
-        .route("/notproton/install", post(routes::notproton_install))
-        .route("/notproton/configure", post(routes::notproton_configure))
-        .route("/notproton/open", post(routes::notproton_open))
         .route("/events", get(routes::sse_events))
         .layer(middleware::from_fn_with_state(
             Arc::clone(&state),
@@ -112,7 +108,7 @@ fn spawn_background_daemons(state: Arc<AppState>) {
 
             // 2a. License + config.vdf decryption key sentinel:
             // monitor BOTH packageinfo.vdf and config.vdf so if Steam strips
-            // licenses or depot decryption keys on exit/update, MacLua heals them immediately.
+            // licenses or depot decryption keys on exit/update, DarkLua heals them immediately.
             let cur_pkg_mtime = fs::metadata(&pkginfo).and_then(|m| m.modified()).ok();
             let cur_cfg_mtime = fs::metadata(&config_vdf).and_then(|m| m.modified()).ok();
             let files_changed =
@@ -225,27 +221,17 @@ async fn shutdown_signal() {
         let _ = tokio::signal::ctrl_c().await;
     };
 
-    #[cfg(unix)]
-    let terminate = async {
-        if let Ok(mut sig) =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        {
-            sig.recv().await;
-        }
-    };
-
-    #[cfg(not(unix))]
     let terminate = std::future::pending::<()>();
 
     tokio::select! {
         _ = ctrl_c => {},
         _ = terminate => {},
     }
-    tracing::info!("MacLua bridge shutting down cleanly");
+    tracing::info!("DarkLua bridge shutting down cleanly");
 }
 
 pub async fn run_server(port: u16) -> Result<(), Box<dyn std::error::Error>> {
-    let paths = MacLuaPaths::from_env()?;
+    let paths = DarkLuaPaths::from_env()?;
     let db = Arc::new(Mutex::new(Database::open_for_paths(&paths)?));
     let token = Arc::new(get_or_create_token(&paths)?);
     let http_client = reqwest::Client::builder()
@@ -267,8 +253,8 @@ pub async fn run_server(port: u16) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_app(state);
     let addr = format!("127.0.0.1:{port}");
     let listener = TcpListener::bind(&addr).await?;
-    tracing::info!("MacLua native Rust daemon listening on http://{addr}");
-    println!("MacLua daemon listening on http://{addr}");
+    tracing::info!("DarkLua native Rust daemon listening on http://{addr}");
+    println!("DarkLua daemon listening on http://{addr}");
 
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())

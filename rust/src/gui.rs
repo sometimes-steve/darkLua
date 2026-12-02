@@ -1,4 +1,4 @@
-//! `maclua gui`: a local, token-protected control panel (served on 127.0.0.1 and shown in an
+//! `darklua gui`: a local, token-protected control panel (served on 127.0.0.1 and shown in an
 //! app-style browser window) that walks through install -> Steam hook -> bridge -> Steam ->
 //! add game -> download with live progress.
 //!
@@ -29,7 +29,7 @@ use subtle::ConstantTimeEq;
 use crate::engine::{agent, steamhook};
 use crate::server::auth::get_or_create_token;
 use crate::server::cdp;
-use crate::util::paths::MacLuaPaths;
+use crate::util::paths::DarkLuaPaths;
 
 const PAGE: &str = include_str!("gui.html");
 const BRIDGE_PORT: u16 = 6767;
@@ -40,7 +40,7 @@ const PROXY_ALLOW: &[&str] = &[
 ];
 
 struct GuiState {
-    paths: MacLuaPaths,
+    paths: DarkLuaPaths,
     gui_token: String,
     port: u16,
     http: reqwest::Client,
@@ -120,7 +120,7 @@ async fn bridge_up(http: &reqwest::Client) -> bool {
         .unwrap_or(false)
 }
 
-fn hook_enabled(paths: &MacLuaPaths) -> bool {
+fn hook_enabled(paths: &DarkLuaPaths) -> bool {
     paths.cef_marker_candidates().iter().any(|m| m.exists())
         && agent::is_bridge_agent_installed(paths)
 }
@@ -149,29 +149,37 @@ async fn api_state(State(st): State<Arc<GuiState>>) -> impl IntoResponse {
     }))
 }
 
-/// Copies this executable into `%APPDATA%\MacLua\bin` and adds that folder to the user PATH.
+/// Copies this executable into `%APPDATA%\DarkLua\bin` and adds that folder to the user PATH.
 async fn api_install(State(st): State<Arc<GuiState>>) -> impl IntoResponse {
     let paths = st.paths.clone();
     let res = tokio::task::spawn_blocking(move || -> Result<String, String> {
         let dest = paths.installed_binary();
-        let src = std::env::current_exe().map_err(|e| e.to_string())?;
+        let me = std::env::current_exe().map_err(|e| e.to_string())?;
+        // The CLI (`darklua.exe`) is what gets installed; the GUI launcher may be running
+        // from the same folder, so look for the CLI next to it.
+        let cli_src = me.with_file_name("darklua.exe");
+        let src = if cli_src.is_file() { cli_src } else { me.clone() };
+        let dir = dest.parent().map(PathBuf::from).unwrap_or_default();
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         if src != dest {
-            if let Some(dir) = dest.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-            }
             std::fs::copy(&src, &dest).map_err(|e| {
                 format!("could not copy binary (is the bridge using it? close it first): {e}")
             })?;
         }
+        // Install the GUI launcher alongside it when it is available.
+        let gui_src = me.with_file_name("darklua-gui.exe");
+        let gui_dest = dir.join("darklua-gui.exe");
+        if gui_src.is_file() && gui_src != gui_dest {
+            let _ = std::fs::copy(&gui_src, &gui_dest);
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            let dir: PathBuf = dest.parent().map(PathBuf::from).unwrap_or_default();
-            let script = "$d=$env:MACLUA_BIN_DIR; $p=[Environment]::GetEnvironmentVariable('Path','User'); \
+            let script = "$d=$env:DARKLUA_BIN_DIR; $p=[Environment]::GetEnvironmentVariable('Path','User'); \
                 if (($p -split ';') -notcontains $d) { [Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';' + $d), 'User') }";
             let _ = std::process::Command::new("powershell.exe")
                 .args(["-NoProfile", "-Command", script])
-                .env("MACLUA_BIN_DIR", dir)
+                .env("DARKLUA_BIN_DIR", &dir)
                 .creation_flags(0x0800_0000)
                 .status();
         }
@@ -223,7 +231,7 @@ async fn api_bridge(State(st): State<Arc<GuiState>>, Json(req): Json<BridgeReq>)
     }
 }
 
-fn spawn_bridge(paths: &MacLuaPaths) -> Result<(), String> {
+fn spawn_bridge(paths: &DarkLuaPaths) -> Result<(), String> {
     let bin = agent::preferred_binary_path(paths);
     let logs = paths.logs_dir();
     std::fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
@@ -251,7 +259,7 @@ fn stop_bridge() {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let script = "Get-CimInstance Win32_Process -Filter \"Name='maclua.exe'\" | \
+        let script = "Get-CimInstance Win32_Process -Filter \"Name='darklua.exe'\" | \
             Where-Object { $_.CommandLine -match 'bridge\\s+serve' } | \
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force }";
         let _ = std::process::Command::new("powershell.exe")
@@ -302,7 +310,7 @@ async fn api_proxy(
     let mut rb = st
         .http
         .request(method, url)
-        .header("x-maclua-token", token)
+        .header("x-darklua-token", token)
         .timeout(Duration::from_secs(180));
     if !body.is_empty() {
         let ct = headers
@@ -358,7 +366,7 @@ fn open_window(url: &str) {
 }
 
 pub async fn run_gui(
-    paths: MacLuaPaths,
+    paths: DarkLuaPaths,
     port: u16,
     open: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -390,7 +398,7 @@ pub async fn run_gui(
         .await
         .map_err(|e| format!("cannot listen on {addr} (is the GUI already open?): {e}"))?;
     let url = format!("http://127.0.0.1:{port}/#{gui_token}");
-    println!("MacLua GUI running at http://127.0.0.1:{port}/ (close this window or press Ctrl+C to quit)");
+    println!("DarkLua GUI running at http://127.0.0.1:{port}/ (close this window or press Ctrl+C to quit)");
     if open {
         open_window(&url);
         // Quit when the window is closed: the page polls every ~1.5s, so 20s of silence after

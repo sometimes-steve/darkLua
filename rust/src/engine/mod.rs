@@ -14,7 +14,6 @@ pub mod keyvalues;
 pub mod license;
 pub mod lua;
 pub mod manifest;
-pub mod notproton;
 pub mod queue;
 pub mod sources;
 pub mod steamhook;

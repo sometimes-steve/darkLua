@@ -1,14 +1,14 @@
 # ==============================================================================
-# MacLua - Windows uninstaller (PowerShell)
+# DarkLua - Windows uninstaller (PowerShell)
 # ==============================================================================
 # Disables the Steam CEF hook, removes Startup-folder launchers, stops the bridge,
-# removes the binary and PATH entry. Your settings/vault in %APPDATA%\MacLua remain.
+# removes the binary and PATH entry. Your settings/vault in %APPDATA%\DarkLua remain.
 # ==============================================================================
 $ErrorActionPreference = "Continue"
-$InstallDir = Join-Path $env:APPDATA "MacLua\bin"
-$Installed  = Join-Path $InstallDir "maclua.exe"
+$InstallDir = Join-Path $env:APPDATA "DarkLua\bin"
+$Installed  = Join-Path $InstallDir "darklua.exe"
 
-Write-Host "[MacLua] Uninstalling MacLua..." -ForegroundColor Yellow
+Write-Host "[DarkLua] Uninstalling DarkLua..." -ForegroundColor Yellow
 
 if (Test-Path $Installed) {
     & $Installed steam-hook disable
@@ -16,14 +16,14 @@ if (Test-Path $Installed) {
 }
 
 $startup = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup"
-foreach ($f in @("dev.maclua.bridge.vbs", "com.maclua.ensure.vbs")) {
+foreach ($f in @("darklua-bridge.vbs", "darklua-ensure.vbs")) {
     Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $startup $f)
 }
 
-Get-Process -Name maclua -ErrorAction SilentlyContinue |
-    Where-Object { $_.Path -eq $Installed } | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process -Name darklua, darklua-gui -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -like "$InstallDir*" } | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
-Remove-Item -Force -ErrorAction SilentlyContinue $Installed
+Remove-Item -Force -ErrorAction SilentlyContinue $Installed, (Join-Path $InstallDir "darklua-gui.exe")
 
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if ($userPath) {
@@ -31,5 +31,5 @@ if ($userPath) {
     [Environment]::SetEnvironmentVariable("Path", ($kept -join ";"), "User")
 }
 
-Write-Host "[MacLua] OK  MacLua uninstalled." -ForegroundColor Green
-Write-Host "Your settings/vault remain in $env:APPDATA\MacLua (remove manually if desired)."
+Write-Host "[DarkLua] OK  DarkLua uninstalled." -ForegroundColor Green
+Write-Host "Your settings/vault remain in $env:APPDATA\DarkLua (remove manually if desired)."

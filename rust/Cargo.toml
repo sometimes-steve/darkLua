@@ -1,9 +1,9 @@
 [package]
-name = "maclua"
+name = "darklua"
 version = "2.0.0"
 edition = "2021"
-description = "High-performance 100% native Rust Steam manager for macOS (CLI & Bridge Daemon)"
-authors = ["MacLua Contributors"]
+description = "Native Rust Steam manager for Windows (CLI, bridge daemon and control panel)"
+authors = ["DarkLua Contributors"]
 
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }

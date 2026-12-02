@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::engine::{appinfo, depotkeys, install, license, lua, manifest};
 use crate::util::atomic::FileLock;
-use crate::util::paths::MacLuaPaths;
+use crate::util::paths::DarkLuaPaths;
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct EnsureReport {
@@ -38,7 +38,7 @@ pub enum EnsureError {
 }
 
 /// Returns the sorted list of managed base-game AppIDs from `stplug-in/*.lua` (excluding DLCs).
-pub fn root_games(paths: &MacLuaPaths) -> Vec<u32> {
+pub fn root_games(paths: &DarkLuaPaths) -> Vec<u32> {
     let stplug = paths.stplug_in_dir();
     let Ok(entries) = fs::read_dir(&stplug) else {
         return Vec::new();
@@ -74,7 +74,7 @@ pub fn root_games(paths: &MacLuaPaths) -> Vec<u32> {
 }
 
 /// Computes `(all_appids, all_depotids)` across `stplug-in/*.lua` plus `appinfo.vdf` depots & DLCs.
-pub fn managed_sets(paths: &MacLuaPaths) -> (HashSet<u32>, HashSet<u32>) {
+pub fn managed_sets(paths: &DarkLuaPaths) -> (HashSet<u32>, HashSet<u32>) {
     let stplug = paths.stplug_in_dir();
     let mut appids = HashSet::new();
     let mut depots = HashSet::new();
@@ -127,7 +127,7 @@ pub fn managed_sets(paths: &MacLuaPaths) -> (HashSet<u32>, HashSet<u32>) {
 }
 
 /// Runs single-flight `ensure` under exclusive `ensure.lock` (`flock`).
-pub fn ensure(paths: &MacLuaPaths, auto_update_apps: bool) -> Result<EnsureReport, EnsureError> {
+pub fn ensure(paths: &DarkLuaPaths, auto_update_apps: bool) -> Result<EnsureReport, EnsureError> {
     let lock_opt = FileLock::acquire(paths.ensure_lock_path(), Duration::from_secs(20))?;
     let Some(_guard) = lock_opt else {
         return Ok(EnsureReport {
@@ -139,7 +139,7 @@ pub fn ensure(paths: &MacLuaPaths, auto_update_apps: bool) -> Result<EnsureRepor
     ensure_locked(paths, auto_update_apps)
 }
 
-fn ensure_locked(paths: &MacLuaPaths, auto_update_apps: bool) -> Result<EnsureReport, EnsureError> {
+fn ensure_locked(paths: &DarkLuaPaths, auto_update_apps: bool) -> Result<EnsureReport, EnsureError> {
     let roots = root_games(paths);
     let (appids, depots) = managed_sets(paths);
     let pkginfo = paths.packageinfo_path();
@@ -170,7 +170,7 @@ fn ensure_locked(paths: &MacLuaPaths, auto_update_apps: bool) -> Result<EnsureRe
     }
 
     let (staged, _) = manifest::stage_all_manifests(
-        paths.sls_manifests_dir(),
+        paths.manifest_store_dir(),
         paths.depotcache_dir(),
     );
     report.staged = staged;
@@ -178,7 +178,7 @@ fn ensure_locked(paths: &MacLuaPaths, auto_update_apps: bool) -> Result<EnsureRe
     // Write per-depot YAML caches (0600) and sync config.vdf
     let stplug = paths.stplug_in_dir();
     let all_keys = depotkeys::collect_keys(&stplug);
-    let cache_dir = paths.sls_cache_dir();
+    let cache_dir = paths.key_cache_dir();
     let mut nkeys = 0usize;
     for (&dep, (aid, keyhex)) in &all_keys {
         if depotkeys::write_cache(&cache_dir, *aid, dep, keyhex).is_ok() {

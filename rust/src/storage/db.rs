@@ -1,8 +1,8 @@
-//! Unified SQLite storage engine in WAL mode for MacLua state.
+//! Unified SQLite storage engine in WAL mode for DarkLua state.
 //!
 //! Stores settings, applied fixes, download queue history, Lua vault snapshots,
 //! update tracking status, and Steam Store catalog cache in atomic transactions,
-//! with one-time legacy JSON migration and strict `0600` file permissions.
+//! 
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -10,11 +10,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection};
 use serde_json::{json, Map, Value};
 
-use crate::util::atomic::{atomic_write, ensure_private_dir};
-use crate::util::paths::MacLuaPaths;
-
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
+use crate::util::atomic::atomic_write;
+use crate::util::paths::DarkLuaPaths;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
@@ -28,7 +25,7 @@ pub enum DbError {
     Path(#[from] crate::util::paths::PathError),
 }
 
-/// Default settings matching the MacLua Steam UI and daemon specification.
+/// Default settings matching the DarkLua Steam UI and daemon specification.
 pub fn default_settings() -> Map<String, Value> {
     let mut m = Map::new();
     m.insert("dns_mode".into(), json!("auto"));
@@ -52,8 +49,6 @@ pub fn default_settings() -> Map<String, Value> {
         "morrenus_base_url".into(),
         json!("https://manifest.morrenus.xyz"),
     );
-    m.insert("notproton_auto_configure".into(), json!(true));
-    m.insert("notproton_prefer_fex".into(), json!(false));
     m.insert("auto_restart_steam".into(), json!(true));
     m.insert("donate_keys".into(), json!(false));
     m.insert("language".into(), json!("en"));
@@ -87,23 +82,17 @@ pub struct Database {
 }
 
 impl Database {
-    /// Opens the default SQLite database for `$HOME` and performs one-time legacy JSON migration.
+    /// Opens the default SQLite database for `%USERPROFILE%`.
     pub fn open_default() -> Result<Self, DbError> {
-        let paths = MacLuaPaths::from_env()?;
+        let paths = DarkLuaPaths::from_env()?;
         Self::open_for_paths(&paths)
     }
 
-    /// Opens the SQLite database anchored at `paths` and performs one-time legacy JSON migration.
-    pub fn open_for_paths(paths: &MacLuaPaths) -> Result<Self, DbError> {
-        ensure_private_dir(paths.maclua_support_dir())?;
+    /// Opens the SQLite database anchored at `paths`.
+    pub fn open_for_paths(paths: &DarkLuaPaths) -> Result<Self, DbError> {
+        std::fs::create_dir_all(paths.support_dir())?;
         let db_path = paths.db_path();
-        let mut db = Self::open_raw(&db_path)?;
-        #[cfg(unix)]
-        if db_path.exists() {
-            let _ = std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600));
-        }
-        db.migrate_legacy_if_needed(paths)?;
-        Ok(db)
+        Self::open_raw(&db_path)
     }
 
     /// Opens an isolated database at `path` (including `":memory:"`) WITHOUT touching user home files.
@@ -180,105 +169,6 @@ impl Database {
         Ok(Self { conn })
     }
 
-    /// Migrates legacy Python JSON files (`settings.json`, `config.json`, `fixes.json`,
-    /// `updates.json`) exactly once into SQLite.
-    fn migrate_legacy_if_needed(&mut self, paths: &MacLuaPaths) -> Result<(), DbError> {
-        let already: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT value FROM meta WHERE key = 'legacy_migrated_v1'",
-                [],
-                |row| row.get(0),
-            )
-            .ok();
-        if already.as_deref() == Some("1") {
-            return Ok(());
-        }
-
-        let now = unix_secs();
-
-        // 1. Migrate settings.json
-        let settings_path = paths.settings_json_path();
-        if let Ok(data) = std::fs::read_to_string(&settings_path) {
-            if let Ok(map) = serde_json::from_str::<Map<String, Value>>(&data) {
-                for (k, v) in map {
-                    let _ = self.conn.execute(
-                        "INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)",
-                        params![k, v.to_string(), now],
-                    );
-                }
-            }
-        }
-
-        // 2. Migrate config.json (hubcap_key, morrenus_key, morrenus_base_url)
-        let config_path = paths.config_json_path();
-        if let Ok(data) = std::fs::read_to_string(&config_path) {
-            if let Ok(v) = serde_json::from_str::<Value>(&data) {
-                for field in ["hubcap_key", "morrenus_key", "morrenus_base_url"] {
-                    if let Some(val) = v
-                        .get(field)
-                        .and_then(|s| s.as_str())
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    {
-                        let existing = self.get_setting_str(field)?.unwrap_or_default();
-                        if existing.is_empty() {
-                            let _ = self.set_setting_value(field, &Value::String(val.into()));
-                        }
-                    }
-                }
-            }
-        }
-
-        // 3. Migrate fixes.json
-        let fixes_path = paths.maclua_support_dir().join("fixes.json");
-        if let Ok(data) = std::fs::read_to_string(&fixes_path) {
-            if let Ok(map) = serde_json::from_str::<Map<String, Value>>(&data) {
-                for (aid_str, fixes_arr) in map {
-                    if let (Ok(aid), Some(arr)) = (aid_str.parse::<u32>(), fixes_arr.as_array()) {
-                        for f in arr {
-                            if let (Some(ftype), Some(ts)) = (
-                                f.get("type").and_then(|v| v.as_str()),
-                                f.get("timestamp").and_then(|v| v.as_i64()),
-                            ) {
-                                let details_str = f
-                                    .get("details")
-                                    .map(|d| d.to_string())
-                                    .unwrap_or_else(|| "{}".into());
-                                let _ = self.conn.execute(
-                                    "INSERT OR IGNORE INTO fixes (appid, fix_type, details, timestamp) VALUES (?1, ?2, ?3, ?4)",
-                                    params![aid, ftype, details_str, ts],
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 4. Migrate updates.json
-        let updates_path = paths.updates_json_path();
-        if let Ok(data) = std::fs::read_to_string(&updates_path) {
-            if let Ok(map) = serde_json::from_str::<Map<String, Value>>(&data) {
-                for (aid_str, entry) in map {
-                    if let Ok(aid) = aid_str.parse::<u32>() {
-                        let _ = self.conn.execute(
-                            "INSERT OR IGNORE INTO update_status (appid, payload, updated_at) VALUES (?1, ?2, ?3)",
-                            params![aid, entry.to_string(), now],
-                        );
-                    }
-                }
-            }
-        }
-
-        let _ = self.conn.execute(
-            "INSERT OR REPLACE INTO meta (key, value) VALUES ('legacy_migrated_v1', '1')",
-            [],
-        );
-
-        Ok(())
-    }
-
     // --- Settings API ---
 
     /// Reads the raw JSON value for `key`.
@@ -350,14 +240,14 @@ impl Database {
         Ok(Value::Object(merged))
     }
 
-    fn read_config_json_map(paths: &MacLuaPaths) -> Map<String, Value> {
+    fn read_config_json_map(paths: &DarkLuaPaths) -> Map<String, Value> {
         std::fs::read_to_string(paths.config_json_path())
             .ok()
             .and_then(|s| serde_json::from_str::<Map<String, Value>>(&s).ok())
             .unwrap_or_default()
     }
 
-    fn write_config_json_map(paths: &MacLuaPaths, map: &Map<String, Value>) -> Result<(), DbError> {
+    fn write_config_json_map(paths: &DarkLuaPaths, map: &Map<String, Value>) -> Result<(), DbError> {
         if map.is_empty() {
             let cfg = paths.config_json_path();
             if cfg.exists() {
@@ -365,15 +255,15 @@ impl Database {
             }
             return Ok(());
         }
-        ensure_private_dir(paths.maclua_support_dir())?;
+        std::fs::create_dir_all(paths.support_dir())?;
         let payload = serde_json::to_vec(map)?;
-        atomic_write(paths.config_json_path(), &payload, Some(0o600))?;
+        atomic_write(paths.config_json_path(), &payload)?;
         Ok(())
     }
 
     fn resolve_provider_key(
         &self,
-        paths: &MacLuaPaths,
+        paths: &DarkLuaPaths,
         env_name: &str,
         setting_key: &str,
     ) -> Option<(String, &'static str)> {
@@ -402,25 +292,25 @@ impl Database {
     }
 
     /// Resolves the effective Hubcap API key with precedence:
-    /// `MACLUA_HUBCAP_KEY` env var -> SQLite `hubcap_key` -> `config.json`.
-    pub fn resolve_hubcap_key(&self, paths: &MacLuaPaths) -> Option<(String, &'static str)> {
-        self.resolve_provider_key(paths, "MACLUA_HUBCAP_KEY", "hubcap_key")
+    /// `DARKLUA_HUBCAP_KEY` env var -> SQLite `hubcap_key` -> `config.json`.
+    pub fn resolve_hubcap_key(&self, paths: &DarkLuaPaths) -> Option<(String, &'static str)> {
+        self.resolve_provider_key(paths, "DARKLUA_HUBCAP_KEY", "hubcap_key")
     }
 
     /// Resolves the effective Morrenus API key with precedence:
-    /// `MACLUA_MORRENUS_KEY` env var -> SQLite `morrenus_key` -> `config.json`.
-    pub fn resolve_morrenus_key(&self, paths: &MacLuaPaths) -> Option<(String, &'static str)> {
-        self.resolve_provider_key(paths, "MACLUA_MORRENUS_KEY", "morrenus_key")
+    /// `DARKLUA_MORRENUS_KEY` env var -> SQLite `morrenus_key` -> `config.json`.
+    pub fn resolve_morrenus_key(&self, paths: &DarkLuaPaths) -> Option<(String, &'static str)> {
+        self.resolve_provider_key(paths, "DARKLUA_MORRENUS_KEY", "morrenus_key")
     }
 
-    /// Resolves the optional custom Morrenus base URL (`MACLUA_MORRENUS_URL` -> SQLite -> `config.json`).
-    pub fn resolve_morrenus_base_url(&self, paths: &MacLuaPaths) -> Option<String> {
-        self.resolve_provider_key(paths, "MACLUA_MORRENUS_URL", "morrenus_base_url")
+    /// Resolves the optional custom Morrenus base URL (`DARKLUA_MORRENUS_URL` -> SQLite -> `config.json`).
+    pub fn resolve_morrenus_base_url(&self, paths: &DarkLuaPaths) -> Option<String> {
+        self.resolve_provider_key(paths, "DARKLUA_MORRENUS_URL", "morrenus_base_url")
             .map(|(u, _)| u)
     }
 
     /// Resolves all manifest source credentials at once.
-    pub fn resolve_source_keys(&self, paths: &MacLuaPaths) -> SourceKeys {
+    pub fn resolve_source_keys(&self, paths: &DarkLuaPaths) -> SourceKeys {
         SourceKeys {
             hubcap_key: self.resolve_hubcap_key(paths).map(|(k, _)| k),
             morrenus_key: self.resolve_morrenus_key(paths).map(|(k, _)| k),
@@ -430,7 +320,7 @@ impl Database {
 
     /// Persists the Hubcap API key to SQLite and `config.json` (`0600` atomic)
     /// without clobbering `morrenus_key`.
-    pub fn save_hubcap_key(&self, paths: &MacLuaPaths, key: &str) -> Result<(), DbError> {
+    pub fn save_hubcap_key(&self, paths: &DarkLuaPaths, key: &str) -> Result<(), DbError> {
         let trimmed = key.trim();
         self.set_setting_value("hubcap_key", &Value::String(trimmed.to_string()))?;
         let mut cfg = Self::read_config_json_map(paths);
@@ -443,7 +333,7 @@ impl Database {
     }
 
     /// Clears only the Hubcap API key from SQLite and `config.json`.
-    pub fn clear_hubcap_key(&self, paths: &MacLuaPaths) -> Result<bool, DbError> {
+    pub fn clear_hubcap_key(&self, paths: &DarkLuaPaths) -> Result<bool, DbError> {
         let had_db = self
             .get_setting_str("hubcap_key")?
             .map(|s| !s.trim().is_empty())
@@ -457,7 +347,7 @@ impl Database {
 
     /// Persists the Morrenus API key to SQLite and `config.json` (`0600` atomic)
     /// without clobbering `hubcap_key`.
-    pub fn save_morrenus_key(&self, paths: &MacLuaPaths, key: &str) -> Result<(), DbError> {
+    pub fn save_morrenus_key(&self, paths: &DarkLuaPaths, key: &str) -> Result<(), DbError> {
         let trimmed = key.trim();
         self.set_setting_value("morrenus_key", &Value::String(trimmed.to_string()))?;
         let mut cfg = Self::read_config_json_map(paths);
@@ -470,7 +360,7 @@ impl Database {
     }
 
     /// Clears only the Morrenus API key from SQLite and `config.json`.
-    pub fn clear_morrenus_key(&self, paths: &MacLuaPaths) -> Result<bool, DbError> {
+    pub fn clear_morrenus_key(&self, paths: &DarkLuaPaths) -> Result<bool, DbError> {
         let had_db = self
             .get_setting_str("morrenus_key")?
             .map(|s| !s.trim().is_empty())
@@ -816,8 +706,8 @@ mod tests {
     fn hubcap_and_morrenus_keys_persist_independently() {
         let mut rnd = [0u8; 6];
         let _ = getrandom::getrandom(&mut rnd);
-        let home = std::env::temp_dir().join(format!("maclua_keys_{}", hex::encode(rnd)));
-        let paths = MacLuaPaths::from_home(&home);
+        let home = std::env::temp_dir().join(format!("darklua_keys_{}", hex::encode(rnd)));
+        let paths = DarkLuaPaths::from_home(&home);
         let db = Database::open_for_paths(&paths).unwrap();
 
         db.save_hubcap_key(&paths, "smm_hubcap_aaa").unwrap();

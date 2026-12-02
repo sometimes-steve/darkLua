@@ -132,7 +132,7 @@ pub fn stage_all_manifests<P: AsRef<Path>, Q: AsRef<Path>>(
             }
         }
         if let Ok(data) = std::fs::read(&src) {
-            if atomic_write(&dst, &data, Some(0o644)).is_ok() {
+            if atomic_write(&dst, &data).is_ok() {
                 copied.push(name);
             }
         }

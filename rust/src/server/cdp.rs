@@ -51,7 +51,7 @@ pub async fn is_cdp_available(probe_timeout: Duration) -> bool {
 pub async fn fetch_tabs(client: &reqwest::Client) -> Result<Vec<CdpTab>, CdpError> {
     let res = client
         .get(CDP_JSON_URL)
-        .header("User-Agent", "MacLua")
+        .header("User-Agent", "DarkLua")
         .timeout(Duration::from_secs(2))
         .send()
         .await

@@ -13,7 +13,7 @@ use tokio::sync::broadcast;
 
 use crate::engine::install;
 use crate::storage::db::Database;
-use crate::util::paths::MacLuaPaths;
+use crate::util::paths::DarkLuaPaths;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct QueueItem {
@@ -42,7 +42,7 @@ struct QueueInner {
 pub struct DownloadQueue {
     inner: Mutex<QueueInner>,
     db: Arc<Mutex<Database>>,
-    paths: MacLuaPaths,
+    paths: DarkLuaPaths,
     http_client: reqwest::Client,
     tx: broadcast::Sender<Value>,
 }
@@ -57,7 +57,7 @@ fn unix_secs() -> i64 {
 impl DownloadQueue {
     pub fn new(
         db: Arc<Mutex<Database>>,
-        paths: MacLuaPaths,
+        paths: DarkLuaPaths,
         http_client: reqwest::Client,
     ) -> Arc<Self> {
         let (tx, _) = broadcast::channel(64);

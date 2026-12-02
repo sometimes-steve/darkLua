@@ -396,6 +396,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "darklua"
+version = "2.0.0"
+dependencies = [
+ "aes",
+ "axum",
+ "base64 0.22.1",
+ "byteorder",
+ "cbc",
+ "cipher",
+ "clap",
+ "crc32fast",
+ "futures-util",
+ "getrandom 0.2.17",
+ "hex",
+ "libc",
+ "lzma-rs",
+ "parking_lot",
+ "regex",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "subtle",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-tungstenite",
+ "tower 0.4.13",
+ "tower-http 0.5.2",
+ "tracing",
+ "tracing-subscriber",
+ "urlencoding",
+ "zeroize",
+ "zip",
+ "zstd",
+]
+
+[[package]]
 name = "data-encoding"
 version = "2.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -945,45 +984,6 @@ checksum = "297e814c836ae64db86b36cf2a557ba54368d03f6afcd7d947c266692f71115e"
 dependencies = [
  "byteorder",
  "crc",
-]
-
-[[package]]
-name = "maclua"
-version = "2.0.0"
-dependencies = [
- "aes",
- "axum",
- "base64 0.22.1",
- "byteorder",
- "cbc",
- "cipher",
- "clap",
- "crc32fast",
- "futures-util",
- "getrandom 0.2.17",
- "hex",
- "libc",
- "lzma-rs",
- "parking_lot",
- "regex",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "sha1",
- "sha2",
- "subtle",
- "thiserror 1.0.69",
- "tokio",
- "tokio-tungstenite",
- "tower 0.4.13",
- "tower-http 0.5.2",
- "tracing",
- "tracing-subscriber",
- "urlencoding",
- "zeroize",
- "zip",
- "zstd",
 ]
 
 [[package]]

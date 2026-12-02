@@ -1,6 +1,6 @@
-//! Complete 100% native Rust CLI for `maclua` using `clap` derive.
+//! Complete 100% native Rust CLI for `darklua` using `clap` derive.
 //!
-//! Implements every MacLua subcommand (`search`, `add`, `update`, `verify`, `remove`,
+//! Implements every DarkLua subcommand (`search`, `add`, `update`, `verify`, `remove`,
 //! `status`, `install`, `ensure`, `doctor`, `config`, `agent`, `bridge`, `steam-hook`,
 //! `collections`, `vault`, `fixes`, `depots`, `queue`) with full `--json` output support.
 
@@ -17,19 +17,19 @@ use parking_lot::Mutex;
 use serde_json::{json, Value};
 
 use crate::engine::{
-    agent, appinfo, catalog, collections, ensure, install, license, lua, manifest, notproton,
+    agent, appinfo, catalog, collections, ensure, install, license, lua, manifest,
     queue::DownloadQueue, sources, steamhook,
 };
 use crate::server::auth::get_or_create_token;
 use crate::server::routes::build_game_depots;
 use crate::storage::db::Database;
 use crate::util::atomic::atomic_write;
-use crate::util::paths::MacLuaPaths;
+use crate::util::paths::DarkLuaPaths;
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "maclua",
-    about = "Native 100% Rust Steam manager for macOS (zero binary patching).",
+    name = "darklua",
+    about = "Native Rust Steam manager for Windows.",
     version = env!("CARGO_PKG_VERSION")
 )]
 pub struct Cli {
@@ -62,8 +62,6 @@ pub enum Commands {
         jobs: usize,
         #[arg(long = "dry-run")]
         dry_run: bool,
-        #[arg(long = "windows", help = "download Windows depots (for NotProton / Wine / Kegworks)")]
-        windows: bool,
     },
 
     #[command(about = "verify installed files against depot manifests (Adler-32)")]
@@ -94,22 +92,7 @@ pub enum Commands {
         provider: Option<String>,
     },
 
-    #[command(
-        about = "NotProton & Windows game compatibility helper (status, install, configure, open)"
-    )]
-    Notproton {
-        action: String,
-        #[arg(long)]
-        appid: Option<u32>,
-        #[arg(long)]
-        tool: Option<String>,
-        #[arg(long, help = "prefer FEX over Rosetta on Apple Silicon macOS 26+")]
-        fex: bool,
-        #[arg(long, help = "target name for `open` (app, notproton, crossover, kegworks, whisky, heroic, mythic, kaon, neutron)")]
-        target: Option<String>,
-    },
-
-    #[command(about = "manage login ensure LaunchAgent (install, remove, status)")]
+    #[command(about = "manage the login-time ensure launcher (install, remove, status)")]
     Agent { action: String },
 
     #[command(about = "local HTTP bridge server and token (serve, token)")]
@@ -170,7 +153,7 @@ fn build_http_client() -> Result<reqwest::Client, reqwest::Error> {
 
 pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     let is_json = cli.json;
-    let paths = MacLuaPaths::from_env()?;
+    let paths = DarkLuaPaths::from_env()?;
 
     match cli.command {
         Commands::Search { name } => {
@@ -231,7 +214,7 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                         is_dlc = true;
                         let parent_lua = paths.stplug_in_dir().join(format!("{pid}.lua"));
                         if parent_lua.is_file() {
-                            let req_depots = install::required_macos_depots(&paths, pid);
+                            let req_depots = install::required_depots(&paths, pid);
                             if let Ok(fetched) = sources::fetch_game(
                                 &client,
                                 pid,
@@ -297,7 +280,7 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     .filter_map(|d| d.gid.filter(|g| !g.is_empty()).map(|g| (d.id, g)))
                     .collect();
 
-                let req_depots = install::required_macos_depots(&paths, target_appid);
+                let req_depots = install::required_depots(&paths, target_appid);
                 let fetched = sources::fetch_game(
                     &client,
                     target_appid,
@@ -352,21 +335,11 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 );
             }
 
-            let win_hint = sources::detect_windows_manifest_from_blobs(&manifests);
-            let platform = install::analyze_app_platform(&paths, target_appid, None, win_hint);
-            let warning = install::format_missing_macos_keys_warning(
+            let platform = install::analyze_app(&paths, target_appid, None);
+            let warning = install::format_missing_keys_warning(
                 target_appid,
-                &platform.missing_macos_keys,
+                &platform.missing_keys,
             );
-            let np_status = if platform.is_windows_manifest {
-                let pf = db
-                    .lock()
-                    .get_setting_bool("notproton_prefer_fex", false)
-                    .unwrap_or(false);
-                Some(notproton::detect_status(&paths, pf))
-            } else {
-                None
-            };
 
             let msg = if is_dlc {
                 format!("Added base game {target_appid} with all included DLCs.")
@@ -390,13 +363,9 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                         "apps": ens.apps,
                         "staged": ens.staged,
                         "keys": ens.keys,
-                        "macos_depots": platform.macos_depots,
-                        "windows_depots": platform.windows_depots,
-                        "missing_macos_keys": platform.missing_macos_keys,
-                        "macos_ready": platform.missing_macos_keys.is_empty(),
-                        "is_windows_manifest": platform.is_windows_manifest,
-                        "effective_platform": platform.effective_platform,
-                        "notproton": np_status,
+                        "depots": platform.depots,
+                        "missing_keys": platform.missing_keys,
+                        "keys_ready": platform.missing_keys.is_empty(),
                         "warning": warning,
                         "message": msg,
                     }))?
@@ -408,26 +377,10 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     ens.staged.len(),
                     ens.keys
                 );
-                if platform.is_windows_manifest {
-                    eprintln!("AVVISO: stai installando un manifest WINDOWS per app {target_appid}.");
-                    if let Some(ref np) = np_status {
-                        if np.crossover.installed {
-                            eprintln!(
-                                "  CrossOver rilevato ({}). Esegui `maclua notproton configure --appid {target_appid}` per configurare NotProton automaticamente ({}).",
-                                np.crossover.version.as_deref().unwrap_or("installato"),
-                                np.recommended_flavor
-                            );
-                        } else {
-                            eprintln!(
-                                "  CrossOver non rilevato (richiesto da NotProton). Alternative gratuite su macOS: Kegworks/Sikarugir, Whisky, Heroic, Mythic (oppure Kaon/Neutron citati in NotProton)."
-                            );
-                        }
-                    }
-                }
                 if let Some(warn) = warning {
                     eprintln!("WARNING: {warn}");
                 } else {
-                    println!("Restart Steam (`maclua steam-hook restart`) so Steam loads the new decryption keys, then click Install.");
+                    println!("Restart Steam (`darklua steam-hook restart`) so Steam loads the new decryption keys, then click Install.");
                 }
             }
         }
@@ -436,7 +389,6 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             appid,
             jobs,
             dry_run,
-            windows,
         } => {
             let client = build_http_client()?;
             let db = Mutex::new(Database::open_for_paths(&paths)?);
@@ -460,11 +412,7 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 .filter_map(|d| d.gid.filter(|g| !g.is_empty()).map(|g| (d.id, g)))
                 .collect();
 
-            let req_depots = if windows {
-                Vec::new()
-            } else {
-                install::required_macos_depots(&paths, appid)
-            };
+            let req_depots = install::required_depots(&paths, appid);
             if let Ok(fetched) = sources::fetch_game(
                 &client,
                 appid,
@@ -539,16 +487,10 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 }) as crate::engine::fetch::ProgressCallback)
             };
 
-            let platform = if windows {
-                install::TargetPlatform::Windows
-            } else {
-                install::TargetPlatform::Auto
-            };
-            let out = install::fetch_app_for_platform(
+            let out = install::fetch_app(
                 &client,
                 appid,
                 &paths,
-                platform,
                 jobs,
                 dry_run,
                 None,
@@ -621,7 +563,7 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             }
 
             // Clean per-depot YAML key cache and manifests for this app
-            if let Ok(entries) = fs::read_dir(paths.sls_cache_dir()) {
+            if let Ok(entries) = fs::read_dir(paths.key_cache_dir()) {
                 for entry in entries.flatten() {
                     let name = entry.file_name().to_string_lossy().into_owned();
                     if let Some(dep) = name
@@ -636,7 +578,7 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
 
-            for dir in [paths.sls_manifests_dir(), paths.depotcache_dir()] {
+            for dir in [paths.manifest_store_dir(), paths.depotcache_dir()] {
                 if let Ok(entries) = fs::read_dir(&dir) {
                     for entry in entries.flatten() {
                         let name = entry.file_name().to_string_lossy().into_owned();
@@ -686,7 +628,7 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                         install::update_check(
                             &txt,
                             &app_depots,
-                            Some(&paths.sls_manifests_dir()),
+                            Some(&paths.manifest_store_dir()),
                             Some(aid),
                         )
                     })
@@ -694,18 +636,18 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     None
                 };
 
-                let key_status = install::check_macos_keys(&paths, aid, None);
+                let key_status = install::check_keys(&paths, aid, None);
                 let warning =
-                    install::format_missing_macos_keys_warning(aid, &key_status.missing_keys);
+                    install::format_missing_keys_warning(aid, &key_status.missing_keys);
 
                 let resp = json!({
                     "appid": aid,
                     "managed": managed,
                     "appinfo_depots": app_depots.len(),
                     "has_appmanifest": has_appmanifest,
-                    "macos_depots": key_status.macos_depots,
-                    "missing_macos_keys": key_status.missing_keys,
-                    "macos_ready": key_status.ready,
+                    "depots": key_status.depots,
+                    "missing_keys": key_status.missing_keys,
+                    "keys_ready": key_status.ready,
                     "warning": warning,
                     "versions": versions,
                 });
@@ -717,7 +659,7 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     std::process::exit(1);
                 } else {
                     println!(
-                        "{aid}: managed, {} depots in appinfo, appmanifest: {}, macos_keys: {}",
+                        "{aid}: managed, {} depots in appinfo, appmanifest: {}, keys_ready: {}",
                         app_depots.len(),
                         if has_appmanifest {
                             "present"
@@ -798,13 +740,6 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 );
             } else {
                 println!("Opening {url} (Steam Install dialog)");
-                #[cfg(target_os = "macos")]
-                {
-                    let _ = std::process::Command::new("/usr/bin/open")
-                        .arg(&url)
-                        .status();
-                }
-                #[cfg(windows)]
                 {
                     // `start` treats the first quoted arg as a title; pass an empty one.
                     let _ = std::process::Command::new("cmd")
@@ -835,7 +770,7 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     }))?
                 );
             } else if rep.concurrent {
-                println!("ensure already in progress in another MacLua process.");
+                println!("ensure already in progress in another DarkLua process.");
             } else {
                 println!(
                     "ensure: {} apps, {} manifests staged, {} keys ({} synced to config.vdf); added=({:?}, {:?}) removed=({:?}, {:?})",
@@ -866,21 +801,20 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 .map(|_| paths.db_path().display().to_string())
                 .map_err(|e| e.to_string());
 
-            let missing_macos: Vec<String> = ensure::root_games(&paths)
+            let missing_keys: Vec<String> = ensure::root_games(&paths)
                 .into_iter()
                 .filter_map(|aid| {
-                    let st = install::check_macos_keys(&paths, aid, None);
+                    let st = install::check_keys(&paths, aid, None);
                     if st.ready {
                         None
                     } else {
-                        Some(format!("app {aid} missing macOS depot key(s) {:?}", st.missing_keys))
+                        Some(format!("app {aid} missing depot key(s) {:?}", st.missing_keys))
                     }
                 })
                 .collect();
 
-            let np_st = notproton::detect_status(&paths, false);
-            let mut checks = vec![
-                json!({ "name": "backend", "ok": true, "detail": format!("maclua 100% native rust {}", env!("CARGO_PKG_VERSION")) }),
+            let checks = vec![
+                json!({ "name": "backend", "ok": true, "detail": format!("darklua 100% native rust {}", env!("CARGO_PKG_VERSION")) }),
                 json!({ "name": "steam", "ok": paths.steam_root().is_dir(), "detail": paths.steam_root().display().to_string() }),
                 json!({ "name": "steamapps", "ok": paths.steamapps_dir().is_dir(), "detail": paths.steamapps_dir().display().to_string() }),
                 json!({ "name": "appcache", "ok": paths.appcache_dir().is_dir(), "detail": paths.appcache_dir().display().to_string() }),
@@ -889,48 +823,15 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 json!({ "name": "appinfo", "ok": ai_check.is_ok(), "detail": ai_check.as_ref().map(String::as_str).unwrap_or_else(|e| e.as_str()) }),
                 json!({ "name": "database", "ok": db_check.is_ok(), "detail": db_check.as_ref().map(String::as_str).unwrap_or_else(|e| e.as_str()) }),
                 json!({
-                    "name": "macos-keys",
-                    "ok": missing_macos.is_empty(),
-                    "detail": if missing_macos.is_empty() {
-                        format!(
-                            "all managed games have {} decryption keys",
-                            if cfg!(windows) { "Windows" } else { "macOS" }
-                        )
+                    "name": "depot-keys",
+                    "ok": missing_keys.is_empty(),
+                    "detail": if missing_keys.is_empty() {
+                        "all managed games have decryption keys".to_string()
                     } else {
-                        missing_macos.join("; ")
+                        missing_keys.join("; ")
                     }
                 }),
-                json!({
-                    "name": "windows-compat",
-                    "ok": true,
-                    "detail": format!(
-                        "{} ({} GB, macOS {}) | CrossOver: {} | NotProton: {} | Free alts: {}",
-                        np_st.hardware.chip,
-                        np_st.hardware.ram_gb,
-                        np_st.hardware.macos_version,
-                        if np_st.crossover.installed {
-                            np_st.crossover.version.as_deref().unwrap_or("installed")
-                        } else {
-                            "not installed"
-                        },
-                        if np_st.notproton_deployed {
-                            "deployed"
-                        } else if np_st.notproton_installed {
-                            "installed (run NotProton.app)"
-                        } else {
-                            "not installed"
-                        },
-                        if np_st.detected_free_alternatives.is_empty() {
-                            "none".to_string()
-                        } else {
-                            np_st.detected_free_alternatives.join(", ")
-                        }
-                    )
-                }),
             ];
-            // CrossOver / NotProton / Rosetta only exist on macOS.
-            #[cfg(windows)]
-            checks.retain(|c| c["name"] != "windows-compat");
 
             let ok = checks
                 .iter()
@@ -1110,121 +1011,6 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 other => return Err(format!("unknown config action: {other}").into()),
-            }
-        }
-
-        Commands::Notproton {
-            action,
-            appid,
-            tool,
-            fex,
-            target,
-        } => {
-            let client = build_http_client()?;
-            let db = Database::open_for_paths(&paths)?;
-            let prefer_fex =
-                fex || db.get_setting_bool("notproton_prefer_fex", false).unwrap_or(false);
-
-            match action.as_str() {
-                "status" => {
-                    let st = notproton::detect_status(&paths, prefer_fex);
-                    if is_json {
-                        println!("{}", serde_json::to_string(&st)?);
-                    } else {
-                        println!(
-                            "Hardware:    {} ({}, {} GB RAM, macOS {})",
-                            st.hardware.chip,
-                            st.hardware.arch,
-                            st.hardware.ram_gb,
-                            st.hardware.macos_version
-                        );
-                        println!(
-                            "CrossOver:   {}",
-                            if st.crossover.installed {
-                                format!(
-                                    "{} (supported: {}, FEX build: {})",
-                                    st.crossover.version.as_deref().unwrap_or("installed"),
-                                    st.crossover.notproton_supported,
-                                    st.crossover.is_fex_build
-                                )
-                            } else {
-                                "not installed".into()
-                            }
-                        );
-                        println!(
-                            "NotProton:   {} (deployed: {})",
-                            st.notproton_app_path
-                                .as_deref()
-                                .unwrap_or("not installed"),
-                            st.notproton_deployed
-                        );
-                        println!(
-                            "Recommended: {} ({}) - {}",
-                            st.recommended_tool.as_deref().unwrap_or("none"),
-                            st.recommended_flavor,
-                            st.recommended_reason
-                        );
-                        if !st.detected_free_alternatives.is_empty() {
-                            println!(
-                                "Free alts:   {}",
-                                st.detected_free_alternatives.join(", ")
-                            );
-                        } else if !st.crossover.installed {
-                            println!("Free alts:   none detected (see Kegworks/Sikarugir, Whisky, Heroic, Mythic, Kaon, Neutron)");
-                        }
-                        println!("License:     {}", st.license_notice);
-                    }
-                }
-                "install" => {
-                    let rep = notproton::install_notproton(&client, &paths, true).await?;
-                    if is_json {
-                        println!("{}", serde_json::to_string(&rep)?);
-                    } else {
-                        println!("{} ({})", rep.message, rep.app_path);
-                    }
-                }
-                "configure" => {
-                    let aid = appid.ok_or("missing --appid for `maclua notproton configure`")?;
-                    let rep = notproton::configure_game_compat(
-                        &paths,
-                        aid,
-                        tool.as_deref(),
-                        prefer_fex,
-                    )?;
-                    let _ = db.record_fix(
-                        aid,
-                        "notproton_compat",
-                        &json!({ "tool": rep.tool_name, "flavor": rep.flavor }),
-                    );
-                    if is_json {
-                        println!("{}", serde_json::to_string(&rep)?);
-                    } else {
-                        println!("{}", rep.message);
-                    }
-                }
-                "open" => {
-                    let tgt = target.as_deref().unwrap_or("app");
-                    if tgt.eq_ignore_ascii_case("app") {
-                        let st = notproton::detect_status(&paths, prefer_fex);
-                        let ok = notproton::launch_notproton(st.notproton_app_path.as_deref());
-                        if is_json {
-                            println!("{}", serde_json::to_string(&json!({ "ok": ok }))?);
-                        } else if ok {
-                            println!("Opened NotProton.app");
-                        } else {
-                            println!("NotProton.app not found. Run `maclua notproton install` or `brew install --cask notprotonnot/notproton/notproton`.");
-                        }
-                    } else if let Some(url) = notproton::open_known_url(tgt) {
-                        if is_json {
-                            println!("{}", serde_json::to_string(&json!({ "ok": true, "url": url }))?);
-                        } else {
-                            println!("Opened {url}");
-                        }
-                    } else {
-                        return Err(format!("unknown target: {tgt}").into());
-                    }
-                }
-                other => return Err(format!("unknown notproton action: {other}").into()),
             }
         }
 
@@ -1420,7 +1206,7 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                         .get_vault_snapshot(aid, ts)?
                         .ok_or("snapshot not found")?;
                     let dst = paths.stplug_in_dir().join(format!("{aid}.lua"));
-                    atomic_write(&dst, lua_content.as_bytes(), Some(0o600))?;
+                    atomic_write(&dst, lua_content.as_bytes())?;
                     let auto_up = db.get_setting_bool("auto_update_apps", true).unwrap_or(true);
                     let _ = ensure::ensure(&paths, auto_up)?;
                     if is_json {
@@ -1464,7 +1250,7 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 "status" => {
                     let status_val = match client
                         .get("http://127.0.0.1:6767/queue")
-                        .header("X-MacLua-Token", &token)
+                        .header("X-DarkLua-Token", &token)
                         .timeout(Duration::from_secs(2))
                         .send()
                         .await
@@ -1488,7 +1274,7 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     let aid = appid.ok_or("missing appid for queue cancel")?;
                     let _ = client
                         .post("http://127.0.0.1:6767/cancel")
-                        .header("X-MacLua-Token", &token)
+                        .header("X-DarkLua-Token", &token)
                         .json(&json!({"appid": aid}))
                         .timeout(Duration::from_secs(2))
                         .send()

@@ -1,5 +1,5 @@
 //! Game installation, `.lua` import, depot selection, appmanifest (`.acf`) management,
-//! streaming integrity verification, and Apple Silicon safe executable/codesign fixups.
+//! and streaming integrity verification.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
@@ -23,10 +23,8 @@ use crate::engine::manifest::{
 };
 use crate::engine::sources::comment_out_manifest_pins;
 use crate::util::atomic::atomic_write;
-use crate::util::paths::{normalize_relative_path, safe_join_relative, MacLuaPaths};
+use crate::util::paths::{normalize_relative_path, safe_join_relative, DarkLuaPaths};
 
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {
@@ -34,8 +32,8 @@ pub enum InstallError {
     LuaAppMismatch(u32),
     #[error("missing {0}.lua in stplug-in: import the lua first")]
     MissingLua(u32),
-    #[error("no macOS depot with key for app {0}")]
-    NoMacOsDepots(u32),
+    #[error("no Windows depot with key for app {0}")]
+    NoDepots(u32),
     #[error("no staged manifest found for depot {0}")]
     MissingManifest(u32),
     #[error("appmanifest_{0}.acf missing (and no appinfo available): click Install in Steam")]
@@ -83,7 +81,6 @@ pub struct FetchAppReport {
     pub out: String,
     pub bytes: u64,
     pub files: usize,
-    pub exec_fixed: usize,
     pub manifest: String,
 }
 
@@ -122,7 +119,7 @@ pub fn import_lua(
     appid: u32,
     lua_text: &str,
     manifests: &HashMap<String, Vec<u8>>,
-    paths: &MacLuaPaths,
+    paths: &DarkLuaPaths,
 ) -> Result<ImportReport, InstallError> {
     let parsed = parse_lua(lua_text);
     if !parsed.bare.contains(&appid) && !parsed.keys.contains_key(&appid) {
@@ -140,9 +137,9 @@ pub fn import_lua(
             final_lua = merge_lua(&final_lua, &existing);
         }
     }
-    atomic_write(&dst, final_lua.as_bytes(), Some(0o600))?;
+    atomic_write(&dst, final_lua.as_bytes())?;
 
-    let store = paths.sls_manifests_dir();
+    let store = paths.manifest_store_dir();
     fs::create_dir_all(&store)?;
     let mut staged = Vec::new();
     for (name, blob) in manifests {
@@ -151,7 +148,7 @@ pub fn import_lua(
         if !valid_manifest_name(base) {
             continue;
         }
-        atomic_write(store.join(base), blob, Some(0o644))?;
+        atomic_write(store.join(base), blob)?;
         staged.push(base.to_string());
     }
     staged.sort();
@@ -163,74 +160,25 @@ pub fn import_lua(
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TargetPlatform {
-    MacOs,
-    Windows,
-    Auto,
-}
-
-impl TargetPlatform {
-    /// The platform this binary runs on (what Steam will actually install and launch).
-    pub const fn native() -> Self {
-        if cfg!(windows) {
-            TargetPlatform::Windows
-        } else {
-            TargetPlatform::MacOs
-        }
-    }
-
-    /// The other desktop platform (fallback for `Auto`).
-    const fn other() -> Self {
-        if cfg!(windows) {
-            TargetPlatform::MacOs
-        } else {
-            TargetPlatform::Windows
-        }
-    }
-}
-
 #[derive(Debug, Clone, Default, serde::Serialize)]
-pub struct MacOsKeyStatus {
-    pub macos_depots: Vec<u32>,
+pub struct KeyStatus {
+    pub depots: Vec<u32>,
     pub present_keys: Vec<u32>,
     pub missing_keys: Vec<u32>,
     pub ready: bool,
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
-pub struct PlatformAnalysis {
-    pub macos_depots: Vec<u32>,
-    pub windows_depots: Vec<u32>,
-    pub present_macos_keys: Vec<u32>,
-    pub missing_macos_keys: Vec<u32>,
-    pub present_windows_keys: Vec<u32>,
-    pub missing_windows_keys: Vec<u32>,
-    pub has_native_macos: bool,
-    pub is_windows_only_game: bool,
-    pub is_windows_manifest: bool,
-    pub effective_platform: String,
-    pub compat_tool_mapped: Option<String>,
-}
-
-fn oslist_has_macos(raw: &str) -> bool {
-    raw.split(',')
-        .map(str::trim)
-        .any(|p| matches!(p, "macos" | "osx" | "mac" | "macosx"))
+pub struct AppAnalysis {
+    pub depots: Vec<u32>,
+    pub present_keys: Vec<u32>,
+    pub missing_keys: Vec<u32>,
 }
 
 fn oslist_has_windows(raw: &str) -> bool {
     raw.split(',')
         .map(str::trim)
         .any(|p| matches!(p, "windows" | "win32" | "win64" | "win"))
-}
-
-fn is_macos_oslist(oslist: Option<&str>) -> bool {
-    let raw = oslist.unwrap_or("").trim().to_ascii_lowercase();
-    if raw.is_empty() {
-        return true;
-    }
-    oslist_has_macos(&raw)
 }
 
 fn is_windows_oslist(oslist: Option<&str>) -> bool {
@@ -255,11 +203,6 @@ fn effective_depot_oslist<'a>(
         .or_else(|| app_oslist.map(str::trim).filter(|s| !s.is_empty()))
 }
 
-fn is_explicit_windows_oslist(oslist: Option<&str>) -> bool {
-    let raw = oslist.unwrap_or("").trim().to_ascii_lowercase();
-    !raw.is_empty() && oslist_has_windows(&raw) && !oslist_has_macos(&raw)
-}
-
 /// Returns whether a depot is published on Steam's `public` branch.
 /// Depots with `gid == None` (empty, private-branch, or legacy unused depots) are
 /// never downloaded by Steam on the public branch. If an entire app record has no
@@ -273,12 +216,11 @@ fn depot_is_public(depot: &AppDepotInfo, app_has_any_public_gid: bool) -> bool {
 
 /// Filters non-shared, public-branch content depots belonging to the base game
 /// (skipping optional non-English voice/language packs when base or English depots exist,
-/// and skipping unowned DLC depots) to prevent false "missing macOS key" warnings.
-fn filter_required_platform_depots(
+/// and skipping unowned DLC depots) to prevent false "missing key" warnings.
+fn filter_required_depots(
     appid: u32,
     depots: &[AppDepotInfo],
     app_oslist: Option<&str>,
-    want_macos: bool,
 ) -> Vec<u32> {
     let app_has_any_gid = depots
         .iter()
@@ -293,12 +235,7 @@ fn filter_required_platform_depots(
             if d.dlcappid.is_some_and(|dlc| dlc != appid) {
                 return false;
             }
-            let eff_os = effective_depot_oslist(d.oslist.as_deref(), app_oslist);
-            if want_macos {
-                is_macos_oslist(eff_os)
-            } else {
-                is_windows_oslist(eff_os)
-            }
+            is_windows_oslist(effective_depot_oslist(d.oslist.as_deref(), app_oslist))
         })
         .collect();
 
@@ -336,69 +273,8 @@ fn filter_required_platform_depots(
     out
 }
 
-/// Inspects staged `.manifest` files on disk for `appid`'s keyed depots to detect
-/// Windows binaries when `appinfo.vdf` doesn't have platform metadata for the app yet.
-fn detect_windows_from_staged_manifests(paths: &MacLuaPaths, appid: u32) -> Option<bool> {
-    let lua_path = paths.stplug_in_dir().join(format!("{appid}.lua"));
-    let lua_txt = fs::read_to_string(&lua_path).ok()?;
-    let parsed = parse_lua(&lua_txt);
-    let depot_ids: HashSet<u32> = parsed
-        .keys
-        .keys()
-        .copied()
-        .filter(|&d| d != appid)
-        .collect();
-    if depot_ids.is_empty() {
-        return None;
-    }
-
-    let mut has_win = false;
-    let mut has_mac = false;
-
-    for dir in [paths.sls_manifests_dir(), paths.depotcache_dir()] {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let fname = entry.file_name().to_string_lossy().into_owned();
-            if !valid_manifest_name(&fname) {
-                continue;
-            }
-            let Some(dep) = fname.split('_').next().and_then(|s| s.parse::<u32>().ok()) else {
-                continue;
-            };
-            if !depot_ids.contains(&dep) {
-                continue;
-            }
-            let Ok(mf) = parse_manifest_file(entry.path()) else {
-                continue;
-            };
-            for f in &mf.files {
-                let lower = f.name.replace('\\', "/").to_ascii_lowercase();
-                if lower.contains(".app/contents/macos/")
-                    || lower.ends_with(".dylib")
-                    || lower.ends_with(".app")
-                {
-                    has_mac = true;
-                }
-                if lower.ends_with(".exe") || lower.ends_with(".dll") {
-                    has_win = true;
-                }
-            }
-        }
-    }
-
-    if has_mac {
-        Some(false)
-    } else if has_win {
-        Some(true)
-    } else {
-        None
-    }
-}
-
-/// Returns non-shared, public-branch macOS content depot IDs for `appid` from `appinfo.vdf`.
-pub fn required_macos_depots(paths: &MacLuaPaths, appid: u32) -> Vec<u32> {
+/// Returns non-shared, public-branch Windows content depot IDs for `appid` from `appinfo.vdf`.
+pub fn required_depots(paths: &DarkLuaPaths, appid: u32) -> Vec<u32> {
     let Ok(reader) = appinfo::open_cached(paths.appinfo_path()) else {
         return Vec::new();
     };
@@ -406,18 +282,16 @@ pub fn required_macos_depots(paths: &MacLuaPaths, appid: u32) -> Vec<u32> {
     let Ok(depots) = reader.get_depots(appid) else {
         return Vec::new();
     };
-    filter_required_platform_depots(appid, &depots, app_oslist.as_deref(), true)
+    filter_required_depots(appid, &depots, app_oslist.as_deref())
 }
 
-/// Analyzes whether an app has native macOS depots, Windows-only depots, and whether
-/// the currently installed/downloaded manifest targets Windows (triggering NotProton /
-/// compatibility layer guidance on macOS).
-pub fn analyze_app_platform(
-    paths: &MacLuaPaths,
+/// Analyzes an app's required depots and whether each has a decryption key available in
+/// `extra_keys`, `stplug-in/<appid>.lua`, the key cache, or Steam's `config.vdf`.
+pub fn analyze_app(
+    paths: &DarkLuaPaths,
     appid: u32,
     extra_keys: Option<&HashMap<u32, String>>,
-    manifest_windows_hint: Option<bool>,
-) -> PlatformAnalysis {
+) -> AppAnalysis {
     let mut app_oslist: Option<String> = None;
     let mut all_depots: Vec<AppDepotInfo> = Vec::new();
 
@@ -428,40 +302,7 @@ pub fn analyze_app_platform(
         }
     }
 
-    // On Windows the "native" depot set (kept in the `macos_depots` field for JSON/UI
-    // compatibility) is the Windows depot set; the "other" set is the macOS one.
-    let native_is_windows = cfg!(windows);
-    let macos_depots = filter_required_platform_depots(
-        appid,
-        &all_depots,
-        app_oslist.as_deref(),
-        !native_is_windows,
-    );
-    let windows_depots = filter_required_platform_depots(
-        appid,
-        &all_depots,
-        app_oslist.as_deref(),
-        native_is_windows,
-    );
-
-    let app_has_any_gid = all_depots
-        .iter()
-        .any(|d| d.id != appid && !d.shared && d.gid.as_deref().is_some_and(|g| !g.trim().is_empty()));
-    let mut explicit_win_depots: Vec<u32> = all_depots
-        .iter()
-        .filter(|d| {
-            d.id != appid
-                && !d.shared
-                && depot_is_public(d, app_has_any_gid)
-                && is_explicit_windows_oslist(effective_depot_oslist(
-                    d.oslist.as_deref(),
-                    app_oslist.as_deref(),
-                ))
-        })
-        .map(|d| d.id)
-        .collect();
-    explicit_win_depots.sort_unstable();
-    explicit_win_depots.dedup();
+    let depots = filter_required_depots(appid, &all_depots, app_oslist.as_deref());
 
     let mut available: HashSet<u32> = HashSet::new();
     if let Some(extra) = extra_keys {
@@ -472,122 +313,42 @@ pub fn analyze_app_platform(
         let parsed = parse_lua(&txt);
         available.extend(parsed.keys.keys().copied());
     }
-    let cfg_keys = depotkeys::read_config_vdf_keys(paths.config_vdf_path());
-    available.extend(cfg_keys.keys().copied());
-    let cache_dir = paths.sls_cache_dir();
-    for &dep in macos_depots.iter().chain(windows_depots.iter()) {
+    available.extend(depotkeys::read_config_vdf_keys(paths.config_vdf_path()).keys().copied());
+    let cache_dir = paths.key_cache_dir();
+    for &dep in &depots {
         if depotkeys::load_key(&cache_dir, dep).is_ok() {
             available.insert(dep);
         }
     }
 
-    let mut present_macos_keys = Vec::new();
-    let mut missing_macos_keys = Vec::new();
-    for dep in &macos_depots {
-        if available.contains(dep) {
-            present_macos_keys.push(*dep);
-        } else {
-            missing_macos_keys.push(*dep);
-        }
-    }
+    let (present_keys, missing_keys): (Vec<u32>, Vec<u32>) =
+        depots.iter().copied().partition(|d| available.contains(d));
 
-    let mut present_windows_keys = Vec::new();
-    let mut missing_windows_keys = Vec::new();
-    for dep in &windows_depots {
-        if available.contains(dep) {
-            present_windows_keys.push(*dep);
-        } else {
-            missing_windows_keys.push(*dep);
-        }
-    }
-
-    let compat_tool_mapped = depotkeys::read_compat_tool_mappings(paths.config_vdf_path())
-        .get(&appid)
-        .map(|e| e.name.clone());
-
-    let app_os_lower = app_oslist
-        .as_deref()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    let app_declares_windows_only =
-        !app_os_lower.is_empty() && oslist_has_windows(&app_os_lower) && !oslist_has_macos(&app_os_lower);
-
-    let has_native_macos = !macos_depots.is_empty();
-    let is_windows_only_game =
-        app_declares_windows_only || (macos_depots.is_empty() && !windows_depots.is_empty());
-
-    let has_explicit_win_key = explicit_win_depots
-        .iter()
-        .any(|d| available.contains(d));
-
-    let is_windows_manifest = if is_windows_only_game {
-        true
-    } else if has_native_macos {
-        // Cross-platform game (including Intel-macOS / Rosetta 2 native Steam builds like OMORI):
-        // ONLY flag as a Windows manifest if required public macOS depot keys are actually missing
-        // while Windows keys are present, OR if the user explicitly mapped a NotProton compat tool.
-        (!missing_macos_keys.is_empty() && (has_explicit_win_key || !present_windows_keys.is_empty()))
-            || (missing_macos_keys.is_empty() && compat_tool_mapped.is_some())
-    } else {
-        // appinfo.vdf didn't have platform metadata yet: use caller hint or inspect staged manifests
-        manifest_windows_hint
-            .or_else(|| detect_windows_from_staged_manifests(paths, appid))
-            .unwrap_or(false)
-    };
-
-    // On Windows every native depot is by definition a Windows manifest that Steam installs
-    // directly: no compat layer, no "Windows-only" warnings.
-    let (is_windows_only_game, is_windows_manifest) = if native_is_windows {
-        (false, false)
-    } else {
-        (is_windows_only_game, is_windows_manifest)
-    };
-
-    let effective_platform = if native_is_windows {
-        "windows".to_string()
-    } else if is_windows_manifest {
-        "windows".to_string()
-    } else if has_native_macos || manifest_windows_hint == Some(false) {
-        "macos".to_string()
-    } else {
-        "unknown".to_string()
-    };
-
-    PlatformAnalysis {
-        macos_depots,
-        windows_depots,
-        present_macos_keys,
-        missing_macos_keys,
-        present_windows_keys,
-        missing_windows_keys,
-        has_native_macos,
-        is_windows_only_game,
-        is_windows_manifest,
-        effective_platform,
-        compat_tool_mapped,
+    AppAnalysis {
+        depots,
+        present_keys,
+        missing_keys,
     }
 }
 
-/// Checks whether all required macOS depots for `appid` have a decryption key in
-/// `extra_keys`, `stplug-in/<appid>.lua`, `SLSsteam/cache`, or Steam's `config.vdf`.
+/// Checks whether all required depots for `appid` have a decryption key.
 /// Prevents silent "Content Still Encrypted" (`Missing decryption key`) failures in Steam.
-pub fn check_macos_keys(
-    paths: &MacLuaPaths,
+pub fn check_keys(
+    paths: &DarkLuaPaths,
     appid: u32,
     extra_keys: Option<&HashMap<u32, String>>,
-) -> MacOsKeyStatus {
-    let analysis = analyze_app_platform(paths, appid, extra_keys, None);
-    MacOsKeyStatus {
-        ready: analysis.missing_macos_keys.is_empty(),
-        macos_depots: analysis.macos_depots,
-        present_keys: analysis.present_macos_keys,
-        missing_keys: analysis.missing_macos_keys,
+) -> KeyStatus {
+    let a = analyze_app(paths, appid, extra_keys);
+    KeyStatus {
+        ready: a.missing_keys.is_empty(),
+        depots: a.depots,
+        present_keys: a.present_keys,
+        missing_keys: a.missing_keys,
     }
 }
 
-/// Formats a clear diagnostic warning when macOS decryption keys are missing.
-pub fn format_missing_macos_keys_warning(appid: u32, missing: &[u32]) -> Option<String> {
+/// Formats a clear diagnostic warning when decryption keys are missing.
+pub fn format_missing_keys_warning(appid: u32, missing: &[u32]) -> Option<String> {
     if missing.is_empty() {
         return None;
     }
@@ -596,33 +357,18 @@ pub fn format_missing_macos_keys_warning(appid: u32, missing: &[u32]) -> Option<
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join(", ");
-    if cfg!(windows) {
-        return Some(format!(
-            "Missing Windows depot decryption key(s) for app {appid} (depot {ids}): the source did not provide keys for the Windows depots. Steam will show 'content still encrypted' until the keys are added - try another source or add a Hubcap/Morrenus API key in Settings."
-        ));
-    }
     Some(format!(
-        "Chiave di decifratura macOS mancante per app {appid} (depot {ids}): la sorgente contiene solo i depot Windows. Senza chiave macOS, Steam nativo mostrerà 'Contenuto ancora crittografato' — puoi configurare NotProton per avviare la versione Windows oppure aggiungere una chiave API Hubcap/Morrenus nelle Impostazioni per scaricare i depot macOS ({ids})."
+        "Missing decryption key(s) for app {appid} (depot {ids}): the source did not provide keys for these depots. Steam will show 'content still encrypted' until the keys are added - try another source or add a Hubcap/Morrenus API key in Settings."
     ))
 }
 
-/// Selects content depots matching `platform` that have decryption keys.
+/// Selects Windows content depots that have decryption keys.
 /// Returns `(wanted_depots, skipped_reasons)`.
-pub fn select_depots_for_platform(
+pub fn select_depots(
     appid: u32,
     keyed: &HashSet<u32>,
     appinfo_depots: &[AppDepotInfo],
-    platform: TargetPlatform,
 ) -> (Vec<u32>, BTreeMap<u32, String>) {
-    if platform == TargetPlatform::Auto {
-        let (native_wanted, native_skipped) =
-            select_depots_for_platform(appid, keyed, appinfo_depots, TargetPlatform::native());
-        if !native_wanted.is_empty() {
-            return (native_wanted, native_skipped);
-        }
-        return select_depots_for_platform(appid, keyed, appinfo_depots, TargetPlatform::other());
-    }
-
     let by_id: HashMap<u32, &AppDepotInfo> = appinfo_depots.iter().map(|d| (d.id, d)).collect();
     let mut sorted_keys: Vec<u32> = keyed.iter().copied().collect();
     sorted_keys.sort_unstable();
@@ -644,35 +390,17 @@ pub fn select_depots_for_platform(
             continue;
         }
         let os_opt = meta.oslist.as_deref();
-        let matches_target = match platform {
-            TargetPlatform::MacOs => is_macos_oslist(os_opt),
-            TargetPlatform::Windows => is_windows_oslist(os_opt),
-            TargetPlatform::Auto => true,
-        };
-        if !matches_target {
-            let os_label = os_opt.unwrap_or("unknown");
-            let expected = if platform == TargetPlatform::Windows {
-                "Windows"
-            } else {
-                "macOS"
-            };
-            skipped.insert(dep, format!("oslist={os_label}, not {expected}"));
+        if !is_windows_oslist(os_opt) {
+            skipped.insert(
+                dep,
+                format!("oslist={}, not Windows", os_opt.unwrap_or("unknown")),
+            );
             continue;
         }
         wanted.push(dep);
     }
 
     (wanted, skipped)
-}
-
-/// Selects content depots for the native platform (macOS or Windows) that have decryption keys.
-/// Returns `(wanted_depots, skipped_reasons)`.
-pub fn select_depots(
-    appid: u32,
-    keyed: &HashSet<u32>,
-    appinfo_depots: &[AppDepotInfo],
-) -> (Vec<u32>, BTreeMap<u32, String>) {
-    select_depots_for_platform(appid, keyed, appinfo_depots, TargetPlatform::native())
 }
 
 /// Resolves the best staged manifest file for `depot`:
@@ -784,7 +512,7 @@ pub fn write_installed_state(
         updated_at: unix_secs(),
     };
     let bytes = serde_json::to_vec_pretty(&payload).map_err(std::io::Error::other)?;
-    atomic_write(&p, &bytes, Some(0o600))?;
+    atomic_write(&p, &bytes)?;
     Ok(p)
 }
 
@@ -919,7 +647,7 @@ pub fn create_appmanifest<P: AsRef<Path>>(
         "\"AppState\"\n{{\n\t\"appid\"\t\t\"{appid}\"\n\t\"Universe\"\t\t\"1\"\n\t\"name\"\t\t\"{esc_name}\"\n\t\"StateFlags\"\t\t\"2\"\n\t\"installdir\"\t\t\"{esc_dir}\"\n\t\"LastUpdated\"\t\t\"0\"\n\t\"LastPlayed\"\t\t\"0\"\n\t\"SizeOnDisk\"\t\t\"0\"\n\t\"StagingSize\"\t\t\"0\"\n\t\"buildid\"\t\t\"{buildid}\"\n\t\"LastOwner\"\t\t\"{esc_owner}\"\n\t\"DownloadType\"\t\t\"1\"\n\t\"UpdateResult\"\t\t\"0\"\n\t\"BytesToDownload\"\t\t\"0\"\n\t\"BytesDownloaded\"\t\t\"0\"\n\t\"BytesToStage\"\t\t\"0\"\n\t\"BytesStaged\"\t\t\"0\"\n\t\"TargetBuildID\"\t\t\"{buildid}\"\n\t\"AutoUpdateBehavior\"\t\t\"1\"\n\t\"AllowOtherDownloadsWhileRunning\"\t\t\"0\"\n\t\"ScheduledAutoUpdate\"\t\t\"0\"\n\t\"InstalledDepots\"\n\t{{\n\t}}\n\t\"UserConfig\"\n\t{{\n\t\t\"language\"\t\t\"english\"\n\t}}\n\t\"MountedConfig\"\n\t{{\n\t}}\n}}\n"
     );
 
-    atomic_write(&acf_path, body.as_bytes(), Some(0o644))?;
+    atomic_write(&acf_path, body.as_bytes())?;
     Ok(acf_path)
 }
 
@@ -1011,7 +739,7 @@ pub fn patch_appmanifest(
 
     lines.splice(start_i..end_i, block);
     let final_txt = lines.join("\n");
-    atomic_write(acf_path, final_txt.as_bytes(), Some(0o644))?;
+    atomic_write(acf_path, final_txt.as_bytes())?;
     Ok(acf_path.to_path_buf())
 }
 
@@ -1069,14 +797,14 @@ pub fn cleanup_broken_appmanifests<P: AsRef<Path>>(steamapps_dir: P) -> Vec<u32>
 /// 2. Unwraps any legacy `<bin>.real` wrappers from obsolete launcher helpers.
 /// 3. Aligns `StateFlags != 4` or drifted PICS buildids back to `StateFlags = 4` while
 ///    saving the actual installed GIDs/buildid to `.installed_<appid>.json`.
-pub fn reconcile_installed_appmanifests(paths: &MacLuaPaths, auto_update_apps: bool) -> Vec<u32> {
+pub fn reconcile_installed_appmanifests(paths: &DarkLuaPaths, auto_update_apps: bool) -> Vec<u32> {
     let steamapps_dir = paths.steamapps_dir();
     if !steamapps_dir.is_dir() {
         return Vec::new();
     }
 
     let stplug_dir = paths.stplug_in_dir();
-    let store_dir = paths.sls_manifests_dir();
+    let store_dir = paths.manifest_store_dir();
     let depotcache_dir = paths.depotcache_dir();
 
     if auto_update_apps {
@@ -1094,7 +822,7 @@ pub fn reconcile_installed_appmanifests(paths: &MacLuaPaths, auto_update_apps: b
                     if let Ok(orig) = fs::read_to_string(&p) {
                         let cleaned = comment_out_manifest_pins(&orig);
                         if cleaned != orig {
-                            let _ = atomic_write(&p, cleaned.as_bytes(), Some(0o600));
+                            let _ = atomic_write(&p, cleaned.as_bytes());
                         }
                     }
                 }
@@ -1132,17 +860,9 @@ pub fn reconcile_installed_appmanifests(paths: &MacLuaPaths, auto_update_apps: b
         let Ok(txt) = fs::read_to_string(&acf_path) else {
             continue;
         };
-        let Some((flags, size_on_disk, installdir, cur_build_opt)) = parse_acf_appstate(&txt) else {
+        let Some((flags, size_on_disk, _installdir, cur_build_opt)) = parse_acf_appstate(&txt) else {
             continue;
         };
-
-        if let Some(ref inst) = installdir {
-            if let Ok(g_dir) = safe_join_relative(&steamapps_dir.join("common"), inst) {
-                if g_dir.is_dir() {
-                    let _ = unwrap_executables(&g_dir);
-                }
-            }
-        }
 
         let cur_build = cur_build_opt.unwrap_or(0);
         let cur_gids = installed_gids(&txt);
@@ -1215,177 +935,12 @@ pub fn reconcile_installed_appmanifests(paths: &MacLuaPaths, auto_update_apps: b
     reconciled
 }
 
-/// Restores any residual `<bin>.real -> <bin>` files inside `.app/Contents/MacOS` bundles
-/// without following symlinks.
-pub fn unwrap_executables<P: AsRef<Path>>(root: P) -> usize {
-    let mut unwrapped = 0;
-
-    fn walk(dir: &Path, unwrapped: &mut usize) {
-        let is_macos_bin = dir
-            .to_string_lossy()
-            .ends_with(".app/Contents/MacOS");
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(meta) = fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if meta.file_type().is_symlink() {
-                continue;
-            }
-            if meta.file_type().is_dir() {
-                walk(&path, unwrapped);
-            } else if is_macos_bin && meta.file_type().is_file() {
-                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    if let Some(orig_name) = name.strip_suffix(".real") {
-                        let orig_path = dir.join(orig_name);
-                        if fs::rename(&path, &orig_path).is_ok() {
-                            *unwrapped += 1;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if root.as_ref().is_dir() {
-        walk(root.as_ref(), &mut unwrapped);
-    }
-    unwrapped
-}
-
-fn is_macho_or_script(path: &Path) -> bool {
-    let Ok(mut f) = File::open(path) else {
-        return false;
-    };
-    let mut magic = [0u8; 4];
-    if f.read_exact(&mut magic).is_err() {
-        return false;
-    }
-    matches!(
-        magic,
-        [0xFE, 0xED, 0xFA, 0xCE] // MH_MAGIC (BE)
-            | [0xFE, 0xED, 0xFA, 0xCF] // MH_MAGIC_64 (BE)
-            | [0xCE, 0xFA, 0xED, 0xFE] // MH_CIGAM (LE 32)
-            | [0xCF, 0xFA, 0xED, 0xFE] // MH_CIGAM_64 (LE 64)
-            | [0xCA, 0xFE, 0xBA, 0xBE] // FAT_MAGIC
-            | [0xBE, 0xBA, 0xFE, 0xCA] // FAT_CIGAM
-            | [0xCA, 0xFE, 0xBA, 0xBF] // FAT_MAGIC_64
-            | [0xBF, 0xBA, 0xFE, 0xCA] // FAT_CIGAM_64
-    ) || magic.starts_with(b"#!")
-}
-
-/// Safely sets `+x` (`0o755`) on Mach-O binaries and `#!` scripts without following symlinks,
-/// unwraps any legacy `.real` wrappers, and verifies/repairs ad-hoc code signatures on `.app`
-/// bundles (only signing when the existing signature is missing or invalid).
-#[cfg(unix)]
-pub fn fix_executables<P: AsRef<Path>>(root: P) -> usize {
-    let _ = unwrap_executables(root.as_ref());
-    let mut fixed = 0usize;
-    let mut app_bundles = Vec::new();
-
-    fn walk(dir: &Path, fixed: &mut usize, bundles: &mut Vec<PathBuf>) {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(meta) = fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if meta.file_type().is_symlink() {
-                continue;
-            }
-            if meta.file_type().is_dir() {
-                if path.extension().and_then(|e| e.to_str()) == Some("app") {
-                    bundles.push(path.clone());
-                }
-                walk(&path, fixed, bundles);
-            } else if meta.file_type().is_file() && is_macho_or_script(&path) {
-                let mode = meta.permissions().mode();
-                if (mode & 0o111) != 0o111 {
-                    let _ = fs::set_permissions(&path, fs::Permissions::from_mode(mode | 0o755));
-                    *fixed += 1;
-                }
-            }
-        }
-    }
-
-    if root.as_ref().is_dir() {
-        walk(root.as_ref(), &mut fixed, &mut app_bundles);
-    }
-
-    #[cfg(target_os = "macos")]
-    for bundle in &app_bundles {
-        let valid = std::process::Command::new("/usr/bin/codesign")
-            .args(["-vvv", "--deep", "--strict", "--"])
-            .arg(bundle)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !valid {
-            let _ = std::process::Command::new("/usr/bin/codesign")
-                .args(["--force", "--deep", "--sign", "-", "--"])
-                .arg(bundle)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-        }
-    }
-
-    fixed
-}
-
-#[cfg(not(unix))]
-pub fn fix_executables<P: AsRef<Path>>(_root: P) -> usize {
-    0
-}
-
-/// Full async in-place download / delta update pipeline for an app (macOS preferred, auto-fallback
-/// to Windows depots when the app is Windows-only or mapped to a compatibility tool).
+/// Full async in-place download / delta update pipeline for an app (Windows depots).
 #[allow(clippy::too_many_arguments)]
 pub async fn fetch_app(
     client: &reqwest::Client,
     appid: u32,
-    paths: &MacLuaPaths,
-    workers: usize,
-    dry_run: bool,
-    cancel: Option<Arc<AtomicBool>>,
-    progress: Option<ProgressCallback>,
-    total_bytes_hook: Option<Arc<dyn Fn(u64) + Send + Sync>>,
-) -> Result<FetchAppReport, InstallError> {
-    let has_compat = depotkeys::read_compat_tool_mappings(paths.config_vdf_path())
-        .contains_key(&appid);
-    let platform = if has_compat {
-        TargetPlatform::Windows
-    } else {
-        TargetPlatform::Auto
-    };
-    fetch_app_for_platform(
-        client,
-        appid,
-        paths,
-        platform,
-        workers,
-        dry_run,
-        cancel,
-        progress,
-        total_bytes_hook,
-    )
-    .await
-}
-
-/// Full async in-place download / delta update pipeline targeting an explicit platform.
-#[allow(clippy::too_many_arguments)]
-pub async fn fetch_app_for_platform(
-    client: &reqwest::Client,
-    appid: u32,
-    paths: &MacLuaPaths,
-    platform: TargetPlatform,
+    paths: &DarkLuaPaths,
     workers: usize,
     dry_run: bool,
     cancel: Option<Arc<AtomicBool>>,
@@ -1393,8 +948,8 @@ pub async fn fetch_app_for_platform(
     total_bytes_hook: Option<Arc<dyn Fn(u64) + Send + Sync>>,
 ) -> Result<FetchAppReport, InstallError> {
     let stplug_dir = paths.stplug_in_dir();
-    let cache_dir = paths.sls_cache_dir();
-    let store_dir = paths.sls_manifests_dir();
+    let cache_dir = paths.key_cache_dir();
+    let store_dir = paths.manifest_store_dir();
     let steamapps_dir = paths.steamapps_dir();
     let depotcache_dir = paths.depotcache_dir();
 
@@ -1426,9 +981,9 @@ pub async fn fetch_app_for_platform(
         }
     }
 
-    let (wanted, _skipped) = select_depots_for_platform(appid, &keyed, &appinfo_depots, platform);
+    let (wanted, _skipped) = select_depots(appid, &keyed, &appinfo_depots);
     if wanted.is_empty() {
-        return Err(InstallError::NoMacOsDepots(appid));
+        return Err(InstallError::NoDepots(appid));
     }
 
     let acf_path = paths.appmanifest_path(appid);
@@ -1498,12 +1053,9 @@ pub async fn fetch_app_for_platform(
             out: out_dir.to_string_lossy().into_owned(),
             bytes: grand_bytes,
             files: total_files,
-            exec_fixed: 0,
             manifest: acf_path.to_string_lossy().into_owned(),
         });
     }
-
-    let _ = unwrap_executables(&out_dir);
 
     // Clean obsolete files removed between previous manifest and new manifest
     let mut old_gids = installed_gids(&acf_text);
@@ -1570,11 +1122,6 @@ pub async fn fetch_app_for_platform(
         }
     }
 
-    let out_for_fix = out_dir.clone();
-    let exec_fixed = tokio::task::spawn_blocking(move || fix_executables(&out_for_fix))
-        .await
-        .unwrap_or(0);
-
     let pub_build = ai_reader
         .as_ref()
         .and_then(|r| r.get_public_buildid(appid));
@@ -1602,16 +1149,15 @@ pub async fn fetch_app_for_platform(
         out: out_dir.to_string_lossy().into_owned(),
         bytes: grand_bytes,
         files: nfiles,
-        exec_fixed,
         manifest: acf_path.to_string_lossy().into_owned(),
     })
 }
 
 /// Streaming chunk-by-chunk Adler-32 integrity verifier for an installed app.
 /// Returns the list of missing or mismatched relative file paths.
-pub fn verify_app(appid: u32, paths: &MacLuaPaths) -> Result<Vec<String>, InstallError> {
+pub fn verify_app(appid: u32, paths: &DarkLuaPaths) -> Result<Vec<String>, InstallError> {
     let steamapps_dir = paths.steamapps_dir();
-    let store_dir = paths.sls_manifests_dir();
+    let store_dir = paths.manifest_store_dir();
     let depotcache_dir = paths.depotcache_dir();
 
     let acf_path = paths.appmanifest_path(appid);
@@ -1701,7 +1247,7 @@ mod tests {
     fn create_appmanifest_rejects_traversal_and_escapes_quotes() {
         let mut rnd = [0u8; 6];
         let _ = getrandom::getrandom(&mut rnd);
-        let dir = std::env::temp_dir().join(format!("maclua_inst_{}", hex::encode(rnd)));
+        let dir = std::env::temp_dir().join(format!("darklua_inst_{}", hex::encode(rnd)));
         fs::create_dir_all(&dir).unwrap();
 
         assert!(create_appmanifest(&dir, 400, "Portal", "../evil", 1, "0").is_err());
@@ -1715,12 +1261,12 @@ mod tests {
     }
 
     #[test]
-    fn select_depots_filters_macos_and_skips_shared_and_windows() {
+    fn select_depots_filters_windows_and_skips_shared_and_other_os() {
         let keyed: HashSet<u32> = [400, 401, 402, 403, 404].into_iter().collect();
         let app_depots = vec![
             AppDepotInfo {
                 id: 401,
-                oslist: Some("macos".into()),
+                oslist: Some("windows".into()),
                 gid: Some("1".into()),
                 size: Some(100),
                 shared: false,
@@ -1729,7 +1275,7 @@ mod tests {
             },
             AppDepotInfo {
                 id: 402,
-                oslist: Some("windows".into()),
+                oslist: Some("linux".into()),
                 gid: Some("2".into()),
                 size: Some(100),
                 shared: false,
@@ -1755,8 +1301,7 @@ mod tests {
                 dlcappid: None,
             },
         ];
-        let (wanted, skipped) =
-            select_depots_for_platform(400, &keyed, &app_depots, TargetPlatform::MacOs);
+        let (wanted, skipped) = select_depots(400, &keyed, &app_depots);
         assert_eq!(wanted, vec![401, 404]);
         assert!(skipped.contains_key(&400));
         assert!(skipped.contains_key(&402));
@@ -1786,15 +1331,12 @@ mod tests {
                 dlcappid: None,
             },
         ];
-        assert!(
-            filter_required_platform_depots(1057090, &ori_depots, Some("windows"), true).is_empty()
-        );
         assert_eq!(
-            filter_required_platform_depots(1057090, &ori_depots, Some("windows"), false),
+            filter_required_depots(1057090, &ori_depots, Some("windows")),
             vec![1057091]
         );
 
-        // Case 2: Native macOS game (like OMORI) with unpublished depots (gid=None) and published macOS depots
+        // Case 2: multi-OS game with unpublished depots (gid=None) and optional language packs
         let omori_depots = vec![
             AppDepotInfo {
                 id: 1150691,
@@ -1842,10 +1384,10 @@ mod tests {
                 dlcappid: None,
             },
         ];
-        // Unpublished 1150691 & 2126641 and optional Japanese 1150695 are NOT required
+        // Unpublished 1150691 & 2126641 and non-Windows depots are NOT required
         assert_eq!(
-            filter_required_platform_depots(1150690, &omori_depots, Some("windows,macos"), true),
-            vec![1150693]
+            filter_required_depots(1150690, &omori_depots, Some("windows,macos")),
+            vec![1150692]
         );
     }
 }

@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 use crate::engine::{appinfo, ensure, install, lua, manifest, sources, steamhook};
 use crate::storage::db::Database;
 use crate::util::atomic::{atomic_write, FileLock};
-use crate::util::paths::MacLuaPaths;
+use crate::util::paths::DarkLuaPaths;
 
 pub const RETRY_INTERVAL_SECS: i64 = 1800;
 
@@ -36,20 +36,20 @@ pub fn get_status(db: &Mutex<Database>, appid: u32) -> Option<Value> {
     db.lock().get_update_status(appid).ok().flatten()
 }
 
-pub fn set_status(db: &Mutex<Database>, paths: &MacLuaPaths, appid: u32, entry: Value) -> Value {
+pub fn set_status(db: &Mutex<Database>, paths: &DarkLuaPaths, appid: u32, entry: Value) -> Value {
     let all = {
         let guard = db.lock();
         let _ = guard.set_update_status(appid, &entry);
         guard.get_all_update_status().unwrap_or_default()
     };
     if let Ok(bytes) = serde_json::to_vec_pretty(&Value::Object(all)) {
-        let _ = atomic_write(paths.updates_json_path(), &bytes, Some(0o600));
+        let _ = atomic_write(paths.updates_json_path(), &bytes);
     }
     entry
 }
 
-pub fn get_installed_buildid(paths: &MacLuaPaths, appid: u32) -> Option<u32> {
-    if let Some(st) = install::read_installed_state(&paths.sls_manifests_dir(), appid) {
+pub fn get_installed_buildid(paths: &DarkLuaPaths, appid: u32) -> Option<u32> {
+    if let Some(st) = install::read_installed_state(&paths.manifest_store_dir(), appid) {
         if st.buildid > 0 {
             return Some(st.buildid);
         }
@@ -65,11 +65,11 @@ pub fn get_installed_buildid(paths: &MacLuaPaths, appid: u32) -> Option<u32> {
 }
 
 fn has_newer_staged_manifest(
-    paths: &MacLuaPaths,
+    paths: &DarkLuaPaths,
     appid: u32,
     target_gids: &HashMap<u32, String>,
 ) -> bool {
-    let store_dir = paths.sls_manifests_dir();
+    let store_dir = paths.manifest_store_dir();
     let depotcache_dir = paths.depotcache_dir();
 
     let installed_map: HashMap<u32, String> = if let Some(st) =
@@ -132,10 +132,10 @@ fn manifest_present(store_dir: &Path, depotcache_dir: &Path, dep: u32, gid: &str
 pub async fn check_updates(
     client: &reqwest::Client,
     db: &Mutex<Database>,
-    paths: &MacLuaPaths,
+    paths: &DarkLuaPaths,
     appid: u32,
 ) -> Value {
-    let store_dir = paths.sls_manifests_dir();
+    let store_dir = paths.manifest_store_dir();
     let depotcache_dir = paths.depotcache_dir();
 
     let current_b = get_installed_buildid(paths, appid);
@@ -180,7 +180,7 @@ pub async fn check_updates(
                     .unwrap_or_else(|| "auto".into()),
             )
         };
-        let req_depots = install::required_macos_depots(paths, appid);
+        let req_depots = install::required_depots(paths, appid);
         if let Ok(fetched) = sources::fetch_game(
             client,
             appid,
@@ -234,7 +234,7 @@ pub async fn check_updates(
 pub async fn apply_update(
     client: &reqwest::Client,
     db: &Mutex<Database>,
-    paths: &MacLuaPaths,
+    paths: &DarkLuaPaths,
     appid: u32,
     workers: usize,
 ) -> Value {
@@ -281,14 +281,14 @@ pub async fn apply_update(
                 !d.shared
                     && matches!(
                         d.oslist.as_deref().unwrap_or("").to_ascii_lowercase().as_str(),
-                        "" | "macos" | "osx" | "mac" | "macosx"
+                        "" | "windows" | "win32" | "win64" | "win"
                     )
             })
             .filter_map(|d| d.gid.clone().filter(|g| !g.is_empty()).map(|g| (d.id, g)))
             .collect()
     };
 
-    let req_depots = install::required_macos_depots(paths, appid);
+    let req_depots = install::required_depots(paths, appid);
     let fetched = sources::fetch_game(
         client,
         appid,
@@ -315,7 +315,7 @@ pub async fn apply_update(
         }
     }
 
-    let store_dir = paths.sls_manifests_dir();
+    let store_dir = paths.manifest_store_dir();
     let depotcache_dir = paths.depotcache_dir();
     let missing_targets: Vec<u32> = target_gids
         .iter()
@@ -362,7 +362,7 @@ pub async fn apply_update(
 pub async fn apply_locked(
     client: &reqwest::Client,
     db: &Mutex<Database>,
-    paths: &MacLuaPaths,
+    paths: &DarkLuaPaths,
     appid: u32,
     prev: Option<Value>,
 ) -> Value {
@@ -444,7 +444,7 @@ pub async fn apply_locked(
 pub fn request_update_background(
     client: reqwest::Client,
     db: Arc<Mutex<Database>>,
-    paths: MacLuaPaths,
+    paths: DarkLuaPaths,
     appid: u32,
 ) -> Value {
     let prev = get_status(&db, appid);
@@ -457,7 +457,7 @@ pub fn request_update_background(
 async fn sync_uninstalled_game(
     client: &reqwest::Client,
     db: &Mutex<Database>,
-    paths: &MacLuaPaths,
+    paths: &DarkLuaPaths,
     appid: u32,
     now: i64,
 ) {
@@ -471,7 +471,7 @@ async fn sync_uninstalled_game(
         }
     }
 
-    let store_dir = paths.sls_manifests_dir();
+    let store_dir = paths.manifest_store_dir();
     let depotcache_dir = paths.depotcache_dir();
     let Ok(reader) = appinfo::open_cached(paths.appinfo_path()) else {
         return;
@@ -486,7 +486,7 @@ async fn sync_uninstalled_game(
             continue;
         }
         let os = d.oslist.as_deref().unwrap_or("").to_ascii_lowercase();
-        if !matches!(os.as_str(), "" | "macos" | "osx" | "mac" | "macosx") {
+        if !matches!(os.as_str(), "" | "windows" | "win32" | "win64" | "win") {
             continue;
         }
         if let Some(gid) = d.gid.filter(|g| !g.is_empty()) {
@@ -512,7 +512,7 @@ async fn sync_uninstalled_game(
         )
     };
 
-    let req_depots = install::required_macos_depots(paths, appid);
+    let req_depots = install::required_depots(paths, appid);
     if let Ok(fetched) = sources::fetch_game(
         client,
         appid,
@@ -551,7 +551,7 @@ async fn sync_uninstalled_game(
 pub async fn background_tick(
     client: &reqwest::Client,
     db: &Mutex<Database>,
-    paths: &MacLuaPaths,
+    paths: &DarkLuaPaths,
 ) {
     let auto_up = db
         .lock()
@@ -616,7 +616,7 @@ pub async fn background_tick(
                     "has_update": true,
                     "attempts": attempts,
                     "next_try_at": now + RETRY_INTERVAL_SECS,
-                    "message": format!("Update to build {latest} is not yet available on sources: MacLua will retry automatically."),
+                    "message": format!("Update to build {latest} is not yet available on sources: DarkLua will retry automatically."),
                 }),
             );
             continue;

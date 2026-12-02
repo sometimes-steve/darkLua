@@ -1,4 +1,4 @@
-//! End-to-end integration tests for MacLua 100% Rust engine and Axum bridge daemon.
+//! End-to-end integration tests for DarkLua 100% Rust engine and Axum bridge daemon.
 
 use std::collections::HashMap;
 use std::fs;
@@ -11,28 +11,28 @@ use parking_lot::Mutex;
 use sha1::{Digest, Sha1};
 use tower::ServiceExt;
 
-use maclua::engine::adler::steam_adler32;
-use maclua::engine::bkv::{ser_node, BkvNode};
-use maclua::engine::license::{has_forged_package, load_groups, HEADER_LEN};
-use maclua::engine::manifest::{METADATA_MAGIC, PAYLOAD_MAGIC, TERMINAL_MAGIC};
-use maclua::engine::queue::DownloadQueue;
-use maclua::engine::{appinfo, ensure, install, license};
-use maclua::server::app::build_app;
-use maclua::server::auth::get_or_create_token;
-use maclua::server::routes::AppState;
-use maclua::storage::db::Database;
-use maclua::util::paths::MacLuaPaths;
+use darklua::engine::adler::steam_adler32;
+use darklua::engine::bkv::{ser_node, BkvNode};
+use darklua::engine::license::{has_forged_package, load_groups, HEADER_LEN};
+use darklua::engine::manifest::{METADATA_MAGIC, PAYLOAD_MAGIC, TERMINAL_MAGIC};
+use darklua::engine::queue::DownloadQueue;
+use darklua::engine::{appinfo, ensure, install, license};
+use darklua::server::app::build_app;
+use darklua::server::auth::get_or_create_token;
+use darklua::server::routes::AppState;
+use darklua::storage::db::Database;
+use darklua::util::paths::DarkLuaPaths;
 
-fn fresh_home(tag: &str) -> (PathBuf, MacLuaPaths) {
+fn fresh_home(tag: &str) -> (PathBuf, DarkLuaPaths) {
     let mut rnd = [0u8; 6];
     let _ = getrandom::getrandom(&mut rnd);
     let dir = std::env::temp_dir().join(format!(
-        "maclua_int_{tag}_{}_{}",
+        "darklua_int_{tag}_{}_{}",
         std::process::id(),
         hex::encode(rnd)
     ));
     fs::create_dir_all(&dir).unwrap();
-    let paths = MacLuaPaths::from_home(&dir);
+    let paths = DarkLuaPaths::from_home(&dir);
     (dir, paths)
 }
 
@@ -196,7 +196,7 @@ async fn bridge_auth_cors_and_settings_integration() {
                 .method(Method::POST)
                 .uri("/settings")
                 .header("content-type", "application/json")
-                .header("x-maclua-token", token.as_str())
+                .header("x-darklua-token", token.as_str())
                 .body(Body::from(
                     r#"{"hubcap_key":"smm_test_key_99","morrenus_key":"morrenus_key_42","theme":"cyberpunk"}"#,
                 ))
@@ -220,7 +220,7 @@ async fn bridge_auth_cors_and_settings_integration() {
         .oneshot(
             Request::builder()
                 .uri("/api-list")
-                .header("x-maclua-token", token.as_str())
+                .header("x-darklua-token", token.as_str())
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -240,66 +240,6 @@ async fn bridge_auth_cors_and_settings_integration() {
     assert!(ids.contains(&"auto"));
     assert!(ids.contains(&"hubcap"));
     assert!(ids.contains(&"morrenus"));
-
-    // 5c. GET /notproton/status returns hardware, license notice, and free alternatives
-    let resp_np = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/notproton/status")
-                .header("x-maclua-token", token.as_str())
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(resp_np.status(), StatusCode::OK);
-    let np_body = axum::body::to_bytes(resp_np.into_body(), 1024 * 64)
-        .await
-        .unwrap();
-    let np_val: serde_json::Value = serde_json::from_slice(&np_body).unwrap();
-    assert_eq!(np_val["ok"], true);
-    assert!(np_val["status"]["license_notice"]
-        .as_str()
-        .unwrap()
-        .contains("GPLv3"));
-    assert!(!np_val["status"]["free_alternatives"]
-        .as_array()
-        .unwrap()
-        .is_empty());
-
-    // 5d. POST /notproton/configure writes CompatToolMapping surgically into config.vdf
-    fs::create_dir_all(paths.steam_config_dir()).unwrap();
-    fs::write(
-        paths.config_vdf_path(),
-        "\"InstallConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"depots\"\n\t\t\t\t{\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n",
-    )
-    .unwrap();
-    let resp_cfg = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method(Method::POST)
-                .uri("/notproton/configure")
-                .header("content-type", "application/json")
-                .header("x-maclua-token", token.as_str())
-                .body(Body::from(r#"{"appid":1030300,"tool":"notproton-fex-rosetta"}"#))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(resp_cfg.status(), StatusCode::OK);
-    let cfg_body = axum::body::to_bytes(resp_cfg.into_body(), 1024 * 64)
-        .await
-        .unwrap();
-    let cfg_val: serde_json::Value = serde_json::from_slice(&cfg_body).unwrap();
-    assert_eq!(cfg_val["ok"], true);
-    assert_eq!(cfg_val["tool_name"], "notproton-fex-rosetta");
-    let mapped = maclua::engine::depotkeys::read_compat_tool_mappings(paths.config_vdf_path());
-    assert_eq!(
-        mapped.get(&1_030_300).map(|e| e.name.as_str()),
-        Some("notproton-fex-rosetta")
-    );
 
     // 6. CORS preflight accepts Steam Store origin and rejects evil origin
     let resp_ok = app
@@ -419,8 +359,8 @@ fn end_to_end_import_ensure_and_verify_pipeline() {
 }
 
 #[test]
-fn macos_key_validator_catches_windows_only_lua_and_accepts_config_vdf_key() {
-    let (home, paths) = fresh_home("macos_keys");
+fn key_validator_reports_missing_depot_keys_and_ignores_other_os_depots() {
+    let (home, paths) = fresh_home("depot_keys");
     fs::create_dir_all(paths.appcache_dir()).unwrap();
     fs::create_dir_all(paths.steam_config_dir()).unwrap();
     fs::create_dir_all(paths.stplug_in_dir()).unwrap();
@@ -482,54 +422,32 @@ fn macos_key_validator_catches_windows_only_lua_and_accepts_config_vdf_key() {
     }
     fs::write(paths.appinfo_path(), &ai_file).unwrap();
 
-    // Windows-only lua (like Sushi): only has 1030301, missing macOS depot 1030302!
+    // Lua with only the Windows depot key: complete (the macOS depot 1030302 is ignored).
     let win_lua = format!(
-        "addappid(1030300)\naddappid(1030301, 0, \"{}\")\n",
+        "addappid(1030300)
+addappid(1030301, 0, \"{}\")
+",
         "aa".repeat(32)
     );
     fs::write(paths.stplug_in_dir().join("1030300.lua"), &win_lua).unwrap();
+    let ok = install::check_keys(&paths, 1_030_300, None);
+    assert!(ok.ready);
+    assert_eq!(ok.depots, vec![1_030_301]);
+    assert!(ok.missing_keys.is_empty());
 
-    // On Windows the native platform is Windows: the Windows-only lua is already complete.
-    #[cfg(windows)]
-    {
-        let status = install::check_macos_keys(&paths, 1_030_300, None);
-        assert!(status.ready);
-        assert_eq!(status.macos_depots, vec![1_030_301]);
-        let plat = install::analyze_app_platform(&paths, 1_030_300, None, None);
-        assert_eq!(plat.effective_platform, "windows");
-        assert!(!plat.is_windows_only_game);
-    }
-
-    #[cfg(not(windows))]
-    {
-        let status_missing = install::check_macos_keys(&paths, 1_030_300, None);
-        assert!(!status_missing.ready);
-        assert_eq!(status_missing.macos_depots, vec![1_030_302]);
-        assert_eq!(status_missing.missing_keys, vec![1_030_302]);
-
-        // Platform analysis flags this Windows-only lua as a Windows manifest
-        let plat_win = install::analyze_app_platform(&paths, 1_030_300, None, None);
-        assert!(plat_win.is_windows_manifest);
-        assert!(!plat_win.is_windows_only_game);
-        assert_eq!(plat_win.effective_platform, "windows");
-
-        // Once macOS key 1030302 is added (e.g. merged from another source or config.vdf), it's ready!
-        let merged_lua = format!("{win_lua}addappid(1030302, 0, \"{}\")\n", "bb".repeat(32));
-        fs::write(paths.stplug_in_dir().join("1030300.lua"), &merged_lua).unwrap();
-        let status_ok = install::check_macos_keys(&paths, 1_030_300, None);
-        assert!(status_ok.ready);
-        assert!(status_ok.missing_keys.is_empty());
-        let plat_mac = install::analyze_app_platform(&paths, 1_030_300, None, None);
-        assert!(!plat_mac.is_windows_manifest);
-        assert_eq!(plat_mac.effective_platform, "macos");
-    }
+    // Lua without the Windows depot key: reported missing.
+    fs::write(paths.stplug_in_dir().join("1030300.lua"), "addappid(1030300)
+").unwrap();
+    let missing = install::check_keys(&paths, 1_030_300, None);
+    assert!(!missing.ready);
+    assert_eq!(missing.missing_keys, vec![1_030_301]);
 
     let _ = fs::remove_dir_all(&home);
 }
 
 #[test]
-fn live_macos_steam_files_parse_cleanly_if_present() {
-    let Ok(paths) = MacLuaPaths::from_env() else {
+fn live_steam_files_parse_cleanly_if_present() {
+    let Ok(paths) = DarkLuaPaths::from_env() else {
         return;
     };
     let pkg = paths.packageinfo_path();

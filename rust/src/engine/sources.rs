@@ -2,7 +2,7 @@
 //!
 //! Hardened against ZIP bombs, path traversal, symlinks, malformed manifests,
 //! and mismatched Lua appids. Evaluates configured sources concurrently in smart
-//! `"auto"` mode, ranking candidates by native macOS key coverage, live `appinfo.vdf`
+//! `"auto"` mode, ranking candidates by key coverage, live `appinfo.vdf`
 //! target GID matches, manifest `creation_time` freshness, and depot completeness,
 //! then merges keys and freshest manifests cleanly.
 
@@ -49,7 +49,7 @@ pub struct SourceCandidateSummary {
     pub source: String,
     pub newest_creation_time: u32,
     pub target_gid_matches: usize,
-    pub macos_key_matches: usize,
+    pub key_matches: usize,
     pub total_keys: usize,
     pub manifests_count: usize,
 }
@@ -166,7 +166,7 @@ async fn check_manifest_api_status(
     let status_url = format!("{base_url}/api/v1/status/{appid}");
     let Ok(res) = client
         .get(&status_url)
-        .header("User-Agent", "MacLua/1.0")
+        .header("User-Agent", "DarkLua/1.0")
         .header("Authorization", format!("Bearer {key}"))
         .header("X-API-Key", key)
         .timeout(Duration::from_secs(5))
@@ -354,7 +354,7 @@ pub async fn fetch_depot_manifest(
         if let Ok(blob) = download_bounded(
             client,
             &url,
-            "MacLua/1.0",
+            "DarkLua/1.0",
             key,
             Duration::from_secs(12),
             MAX_MANIFEST_BYTES,
@@ -379,7 +379,7 @@ async fn fetch_from_sushi_candidates(client: &reqwest::Client, appid: u32) -> Ve
         let bytes = download_bounded(
             client,
             &primary_url,
-            "MacLua/1.0",
+            "DarkLua/1.0",
             None,
             Duration::from_secs(15),
             MAX_ZIP_BYTES,
@@ -393,7 +393,7 @@ async fn fetch_from_sushi_candidates(client: &reqwest::Client, appid: u32) -> Ve
         let bytes = download_bounded(
             client,
             &alt_url,
-            "MacLua/1.0",
+            "DarkLua/1.0",
             None,
             Duration::from_secs(15),
             MAX_ZIP_BYTES,
@@ -442,7 +442,7 @@ async fn fetch_from_manifest_api(
     let bytes = download_bounded(
         client,
         &url,
-        "MacLua/1.0",
+        "DarkLua/1.0",
         Some(key),
         Duration::from_secs(25),
         MAX_ZIP_BYTES,
@@ -494,7 +494,7 @@ fn score_candidate(
     target_gids: Option<&HashMap<u32, String>>,
 ) -> SourceCandidateSummary {
     let parsed = parse_lua(&cand.lua);
-    let macos_key_matches = required_depots
+    let key_matches = required_depots
         .map(|req| {
             req.iter()
                 .filter(|dep| parsed.keys.contains_key(dep))
@@ -524,7 +524,7 @@ fn score_candidate(
         source: cand.source.clone(),
         newest_creation_time,
         target_gid_matches,
-        macos_key_matches,
+        key_matches,
         total_keys: parsed.keys.len(),
         manifests_count: cand.manifests.len(),
     }
@@ -532,7 +532,7 @@ fn score_candidate(
 
 fn rank_key(s: &SourceCandidateSummary) -> (usize, usize, u32, usize, usize) {
     (
-        s.macos_key_matches,
+        s.key_matches,
         s.target_gid_matches,
         s.newest_creation_time,
         s.total_keys,
@@ -638,45 +638,11 @@ pub fn merge_ranked_candidates(
     Some(winner)
 }
 
-/// Inspects downloaded manifest file lists to detect whether a manifest payload contains
-/// Windows binaries (`.exe`/`.dll`) versus native macOS bundles (`.app/`).
-/// Returns `Some(true)` for Windows, `Some(false)` for macOS, or `None` if inconclusive.
-pub fn detect_windows_manifest_from_blobs(manifests: &HashMap<String, Vec<u8>>) -> Option<bool> {
-    let mut has_win = false;
-    let mut has_mac = false;
-
-    for blob in manifests.values() {
-        let Ok(parsed) = parse_manifest_bytes(blob) else {
-            continue;
-        };
-        for f in &parsed.files {
-            let lower = f.name.replace('\\', "/").to_ascii_lowercase();
-            if lower.contains(".app/contents/macos/")
-                || lower.ends_with(".dylib")
-                || lower.ends_with(".app")
-            {
-                has_mac = true;
-            }
-            if lower.ends_with(".exe") || lower.ends_with(".dll") {
-                has_win = true;
-            }
-        }
-    }
-
-    if has_mac {
-        Some(false)
-    } else if has_win {
-        Some(true)
-    } else {
-        None
-    }
-}
-
 /// Downloads and extracts the game's lua and manifest files across configured sources.
 ///
 /// - In `"auto"` mode (recommended), queries all eligible configured sources concurrently
 ///   (`Sushi`, `Sushi-Alt`, `Ryuu`, `Hubcap`, `Morrenus`), parses their manifests to compare
-///   live `target_gids`, `creation_time`, and macOS depot coverage, and automatically picks
+///   live `target_gids`, `creation_time`, and depot key coverage, and automatically picks
 ///   and merges the newest and most complete build.
 /// - In explicit source mode (`"sushi"`, `"ryuu"`, `"hubcap"`, `"morrenus"`), fetches the
 ///   preferred source first and only falls back to others if `required_depots` or `target_gids`
@@ -782,7 +748,7 @@ pub async fn fetch_game(
             _ => {}
         }
 
-        // If explicit source left required macOS keys or live target_gids missing,
+        // If explicit source left required keys or live target_gids missing,
         // query remaining configured sources concurrently to fill the gap.
         let needs_fallback = match candidates.first() {
             None => true,
@@ -974,7 +940,7 @@ pub fn extract_zip_payload(
 }
 
 /// Comments out `setManifestid(...)` lines so the app isn't pinned to an old build,
-/// allowing Steam & MacLua to track the latest public version.
+/// allowing Steam & DarkLua to track the latest public version.
 pub fn comment_out_manifest_pins(lua: &str) -> String {
     let re = re_manifest_pin();
     let had_trailing_nl = lua.ends_with('\n');
@@ -1092,7 +1058,7 @@ mod tests {
     }
 
     #[test]
-    fn smart_ranking_picks_newest_creation_time_and_macos_coverage() {
+    fn smart_ranking_picks_newest_creation_time_and_key_coverage() {
         let old_sushi_blob = make_minimal_manifest_blob(401, 1001, 1_700_000_000, "game.exe");
         let new_morrenus_blob = make_minimal_manifest_blob(401, 2002, 1_760_000_000, "game.exe");
 
@@ -1119,10 +1085,6 @@ mod tests {
         assert_eq!(merged.winning_source, "Morrenus");
         assert_eq!(merged.newest_creation_time, Some(1_760_000_000));
         assert!(merged.manifests.contains_key("401_2002.manifest"));
-        assert_eq!(
-            detect_windows_manifest_from_blobs(&merged.manifests),
-            Some(true)
-        );
     }
 
     #[test]

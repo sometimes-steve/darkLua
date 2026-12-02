@@ -137,7 +137,7 @@ fn write_back_package0(path: &Path, pkg_file: &PackageInfoFile) -> Result<(), Li
     let sha1_digest = Sha1::digest(&new_file[HEADER_LEN..HEADER_LEN + body.len()]);
     new_file[0x0C..0x20].copy_from_slice(&sha1_digest);
 
-    atomic_write(path, &new_file, Some(0o755))?;
+    atomic_write(path, &new_file)?;
     Ok(())
 }
 
@@ -223,7 +223,7 @@ fn save_managed_state(
         depotids: sorted_deps,
     })
     .map_err(|e| LicenseError::Io(std::io::Error::other(e)))?;
-    atomic_write(state_path, &payload, Some(0o600))?;
+    atomic_write(state_path, &payload)?;
     Ok(())
 }
 
@@ -450,7 +450,7 @@ pub fn forge_packageinfo<P: AsRef<Path>>(
         return Ok(false);
     }
 
-    atomic_write(path.as_ref(), &out, Some(0o755))?;
+    atomic_write(path.as_ref(), &out)?;
     Ok(true)
 }
 
@@ -488,7 +488,7 @@ mod tests {
     fn sync_and_forge_lifecycle_preserves_native_ids() {
         let mut rnd = [0u8; 6];
         let _ = getrandom::getrandom(&mut rnd);
-        let dir = std::env::temp_dir().join(format!("maclua_lic_{}", hex::encode(rnd)));
+        let dir = std::env::temp_dir().join(format!("darklua_lic_{}", hex::encode(rnd)));
         std::fs::create_dir_all(&dir).unwrap();
         let pkg = dir.join("packageinfo.vdf");
         let state = dir.join(".managed.json");

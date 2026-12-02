@@ -10,7 +10,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::util::atomic::atomic_write;
-use crate::util::paths::MacLuaPaths;
+use crate::util::paths::DarkLuaPaths;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CollectionItem {
@@ -87,7 +87,7 @@ fn re_h1() -> &'static Regex {
     })
 }
 
-fn load_cache(paths: &MacLuaPaths) -> Vec<CollectionItem> {
+fn load_cache(paths: &DarkLuaPaths) -> Vec<CollectionItem> {
     let p = paths.collections_cache_path();
     if let Ok(raw) = fs::read_to_string(&p) {
         if let Ok(items) = serde_json::from_str::<Vec<CollectionItem>>(&raw) {
@@ -101,15 +101,15 @@ fn load_cache(paths: &MacLuaPaths) -> Vec<CollectionItem> {
     fb
 }
 
-fn save_cache(paths: &MacLuaPaths, items: &[CollectionItem]) {
+fn save_cache(paths: &DarkLuaPaths, items: &[CollectionItem]) {
     if let Ok(bytes) = serde_json::to_vec_pretty(items) {
-        let _ = atomic_write(paths.collections_cache_path(), &bytes, Some(0o600));
+        let _ = atomic_write(paths.collections_cache_path(), &bytes);
     }
 }
 
 pub async fn fetch_collections(
     client: &reqwest::Client,
-    paths: &MacLuaPaths,
+    paths: &DarkLuaPaths,
     sort: &str,
 ) -> CollectionsResponse {
     let safe_sort = match sort {
@@ -119,7 +119,7 @@ pub async fn fetch_collections(
     let url = format!("https://lua.tools/collections?sort={safe_sort}");
     if let Ok(resp) = client
         .get(&url)
-        .header("User-Agent", "Mozilla/5.0 MacLua/1.0")
+        .header("User-Agent", "Mozilla/5.0 DarkLua/1.0")
         .timeout(Duration::from_secs(8))
         .send()
         .await
@@ -162,7 +162,7 @@ pub async fn fetch_collections(
 
 pub async fn fetch_collection_details(
     client: &reqwest::Client,
-    paths: &MacLuaPaths,
+    paths: &DarkLuaPaths,
     slug: &str,
 ) -> CollectionItem {
     let clean_slug: String = slug
@@ -184,7 +184,7 @@ pub async fn fetch_collection_details(
 
     if let Ok(resp) = client
         .get(&url)
-        .header("User-Agent", "Mozilla/5.0 MacLua/1.0")
+        .header("User-Agent", "Mozilla/5.0 DarkLua/1.0")
         .timeout(Duration::from_secs(8))
         .send()
         .await

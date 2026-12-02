@@ -9,7 +9,6 @@ use base64::prelude::BASE64_STANDARD;
 use base64::Engine;
 use regex::Regex;
 
-use crate::engine::keyvalues::escape_kv_str;
 use super::lua::parse_lua;
 use crate::util::atomic::atomic_write;
 
@@ -102,7 +101,7 @@ pub fn write_cache<P: AsRef<Path>>(
         }
     }
 
-    atomic_write(&target, body.as_bytes(), Some(0o600))?;
+    atomic_write(&target, body.as_bytes())?;
     Ok(target)
 }
 
@@ -212,170 +211,6 @@ fn locate_depots_braces(text: &str) -> Option<(usize, usize)> {
     find_named_block_braces(text, depots_pos)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct CompatMappingEntry {
-    pub name: String,
-    pub config: String,
-    pub priority: String,
-}
-
-fn re_compat_entry() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r#""(\d+)"\s*\{([^}]*)\}"#).unwrap_or_else(|_| unreachable!("static regex"))
-    })
-}
-
-fn re_kv_field() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r#""([^"]+)"\s+"([^"]*)""#).unwrap_or_else(|_| unreachable!("static regex"))
-    })
-}
-
-fn parse_compat_mapping_block(inner: &str) -> BTreeMap<u32, CompatMappingEntry> {
-    let mut out = BTreeMap::new();
-    for cap in re_compat_entry().captures_iter(inner) {
-        let Some(aid) = cap.get(1).and_then(|m| m.as_str().parse::<u32>().ok()) else {
-            continue;
-        };
-        let body = cap.get(2).map(|m| m.as_str()).unwrap_or("");
-        let mut name = String::new();
-        let mut config = String::new();
-        let mut priority = if aid == 0 { "75" } else { "250" }.to_string();
-        for fcap in re_kv_field().captures_iter(body) {
-            let k = fcap.get(1).map(|m| m.as_str()).unwrap_or("");
-            let v = fcap.get(2).map(|m| m.as_str()).unwrap_or("");
-            if k.eq_ignore_ascii_case("name") {
-                name = v.to_string();
-            } else if k.eq_ignore_ascii_case("config") {
-                config = v.to_string();
-            } else if k.eq_ignore_ascii_case("priority") {
-                priority = v.to_string();
-            }
-        }
-        if !name.is_empty() {
-            out.insert(
-                aid,
-                CompatMappingEntry {
-                    name,
-                    config,
-                    priority,
-                },
-            );
-        }
-    }
-    out
-}
-
-/// Reads Steam's `"CompatToolMapping"` entries from `config.vdf` (`appid -> CompatMappingEntry`,
-/// where `0` is the global Steam Play default).
-pub fn read_compat_tool_mappings<P: AsRef<Path>>(
-    config_vdf_path: P,
-) -> BTreeMap<u32, CompatMappingEntry> {
-    let Ok(text) = std::fs::read_to_string(config_vdf_path.as_ref()) else {
-        return BTreeMap::new();
-    };
-    let Some(pos) = text.find("\"CompatToolMapping\"") else {
-        return BTreeMap::new();
-    };
-    let Some((brace_pos, closing_pos)) = find_named_block_braces(&text, pos) else {
-        return BTreeMap::new();
-    };
-    parse_compat_mapping_block(&text[brace_pos + 1..closing_pos])
-}
-
-/// Surgically updates Steam's `"CompatToolMapping"` block in `config.vdf` for `appid`
-/// (with priority `"250"` for an app or `"75"` for global default `0`), preserving all
-/// unrelated sections of `config.vdf` byte-for-byte.
-pub fn set_compat_tool_mapping<P: AsRef<Path>>(
-    config_vdf_path: P,
-    appid: u32,
-    tool_name: &str,
-    also_set_global_if_missing: bool,
-) -> Result<bool, DepotKeyError> {
-    let path = config_vdf_path.as_ref();
-    if !path.is_file() {
-        return Ok(false);
-    }
-    let clean_tool = tool_name.trim();
-    if clean_tool.is_empty()
-        || !clean_tool
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-    {
-        return Ok(false);
-    }
-
-    let mut text = std::fs::read_to_string(path)?;
-    let mut block_pos = text.find("\"CompatToolMapping\"");
-    if block_pos.is_none() {
-        let Some(m) = re_steam_block().find(&text) else {
-            return Ok(false);
-        };
-        let indent = "\t\t\t\t";
-        let empty = format!("\n{indent}\"CompatToolMapping\"\n{indent}{{\n{indent}}}");
-        text.insert_str(m.end(), &empty);
-        block_pos = text.find("\"CompatToolMapping\"");
-    }
-    let Some(compat_pos) = block_pos else {
-        return Ok(false);
-    };
-    let Some((brace_pos, closing_pos)) = find_named_block_braces(&text, compat_pos) else {
-        return Ok(false);
-    };
-
-    let mut mappings = parse_compat_mapping_block(&text[brace_pos + 1..closing_pos]);
-    let mut changed = false;
-
-    if also_set_global_if_missing && !mappings.contains_key(&0) {
-        mappings.insert(
-            0,
-            CompatMappingEntry {
-                name: clean_tool.to_string(),
-                config: String::new(),
-                priority: "75".to_string(),
-            },
-        );
-        changed = true;
-    }
-
-    let desired = CompatMappingEntry {
-        name: clean_tool.to_string(),
-        config: String::new(),
-        priority: if appid == 0 { "75" } else { "250" }.to_string(),
-    };
-    if mappings.get(&appid) != Some(&desired) {
-        mappings.insert(appid, desired);
-        changed = true;
-    }
-
-    if !changed {
-        return Ok(false);
-    }
-
-    let mut block = String::with_capacity(mappings.len() * 128 + 64);
-    block.push_str("\t\t\t\t\"CompatToolMapping\"\n\t\t\t\t{\n");
-    for (aid, entry) in &mappings {
-        let esc_name = escape_kv_str(&entry.name);
-        let esc_cfg = escape_kv_str(&entry.config);
-        let esc_prio = escape_kv_str(&entry.priority);
-        block.push_str(&format!(
-            "\t\t\t\t\t\"{aid}\"\n\t\t\t\t\t{{\n\t\t\t\t\t\t\"name\"\t\t\"{esc_name}\"\n\t\t\t\t\t\t\"config\"\t\t\"{esc_cfg}\"\n\t\t\t\t\t\t\"priority\"\t\t\"{esc_prio}\"\n\t\t\t\t\t}}\n"
-        ));
-    }
-    block.push_str("\t\t\t\t}");
-
-    let line_start = text[..compat_pos].rfind('\n').map(|i| i + 1).unwrap_or(0);
-    let mut new_text = String::with_capacity(text.len() + block.len());
-    new_text.push_str(&text[..line_start]);
-    new_text.push_str(&block);
-    new_text.push_str(&text[closing_pos + 1..]);
-
-    atomic_write(path, new_text.as_bytes(), None)?;
-    Ok(true)
-}
-
 /// Surgically synchronizes depot decryption keys into Steam's `config.vdf` (`"depots"` block)
 /// without re-serializing unrelated sections of Valve's `config.vdf`.
 /// Skips writing altogether if no new or changed keys were found.
@@ -451,7 +286,7 @@ pub fn sync_config_vdf<P: AsRef<Path>>(
     new_text.push_str(&block);
     new_text.push_str(&text[closing_pos + 1..]);
 
-    atomic_write(path, new_text.as_bytes(), None)?;
+    atomic_write(path, new_text.as_bytes())?;
     Ok(injected)
 }
 
@@ -463,7 +298,7 @@ mod tests {
     fn sync_config_vdf_preserves_unrelated_escaped_values_and_is_idempotent() {
         let mut rnd = [0u8; 6];
         let _ = getrandom::getrandom(&mut rnd);
-        let dir = std::env::temp_dir().join(format!("maclua_dk_{}", hex::encode(rnd)));
+        let dir = std::env::temp_dir().join(format!("darklua_dk_{}", hex::encode(rnd)));
         std::fs::create_dir_all(&dir).unwrap();
         let cfg = dir.join("config.vdf");
 
@@ -504,22 +339,5 @@ mod tests {
 
         // Second sync is a no-op
         assert_eq!(sync_config_vdf(&cfg, &map).unwrap(), 0);
-
-        // CompatToolMapping surgical update preserves escaped fields and depots
-        assert!(set_compat_tool_mapping(&cfg, 1030300, "notproton-fex-rosetta", true).unwrap());
-        assert!(!set_compat_tool_mapping(&cfg, 1030300, "notproton-fex-rosetta", true).unwrap());
-        let mappings = read_compat_tool_mappings(&cfg);
-        assert_eq!(mappings.get(&0).map(|e| e.name.as_str()), Some("notproton-fex-rosetta"));
-        assert_eq!(mappings.get(&0).map(|e| e.priority.as_str()), Some("75"));
-        assert_eq!(
-            mappings.get(&1030300).map(|e| e.name.as_str()),
-            Some("notproton-fex-rosetta")
-        );
-        assert_eq!(mappings.get(&1030300).map(|e| e.priority.as_str()), Some("250"));
-        let final_txt = std::fs::read_to_string(&cfg).unwrap();
-        assert!(final_txt.contains(r#""SomeEscaped"		"C:\\Path\\\"Quoted\"""#));
-        assert!(final_txt.contains(&"b".repeat(64)));
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

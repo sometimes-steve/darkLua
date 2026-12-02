@@ -1,4 +1,4 @@
-//! HTTP REST and SSE route handlers for the MacLua bridge daemon.
+//! HTTP REST and SSE route handlers for the DarkLua bridge daemon.
 //!
 //! Zero `.unwrap()` on locks or request parsing; blocking FS/SQLite operations
 //! avoid stalling the async runtime.
@@ -24,16 +24,16 @@ use serde_json::{json, Map, Value};
 use sha2::Digest;
 
 use crate::engine::{
-    appinfo, catalog, collections, depotkeys, ensure, install, lua, notproton,
+    appinfo, catalog, collections, depotkeys, ensure, install, lua,
     queue::DownloadQueue, sources, steamhook, updates,
 };
 use crate::storage::db::Database;
-use crate::util::paths::MacLuaPaths;
+use crate::util::paths::DarkLuaPaths;
 
 pub struct AppState {
     pub db: Arc<Mutex<Database>>,
     pub http_client: reqwest::Client,
-    pub paths: MacLuaPaths,
+    pub paths: DarkLuaPaths,
     pub queue: Arc<DownloadQueue>,
     pub token: Arc<String>,
 }
@@ -71,20 +71,7 @@ pub struct CollectionAddPayload {
     pub id: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct NotProtonConfigurePayload {
-    pub appid: Option<u32>,
-    pub tool: Option<String>,
-    pub prefer_fex: Option<bool>,
-    pub install_if_missing: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct NotProtonOpenPayload {
-    pub target: Option<String>,
-}
-
-const ICON_BYTES: &[u8] = include_bytes!("../../../assets/maclua_icon.png");
+const ICON_BYTES: &[u8] = include_bytes!("../../../assets/darklua_icon.png");
 
 // GET /health
 pub async fn health() -> impl IntoResponse {
@@ -275,21 +262,17 @@ pub async fn library(State(state): State<Arc<AppState>>) -> impl IntoResponse {
             up_status = Some(updates::set_status(&state.db, &state.paths, g.appid, entry));
         }
 
-        let platform = install::analyze_app_platform(&state.paths, g.appid, None, None);
+        let platform = install::analyze_app(&state.paths, g.appid, None);
         let warning =
-            install::format_missing_macos_keys_warning(g.appid, &platform.missing_macos_keys);
+            install::format_missing_keys_warning(g.appid, &platform.missing_keys);
 
         games.push(json!({
             "appid": g.appid,
             "name": g.name,
             "installed": g.installed,
             "update": up_status,
-            "macos_ready": platform.missing_macos_keys.is_empty(),
-            "missing_macos_keys": platform.missing_macos_keys,
-            "is_windows_manifest": platform.is_windows_manifest,
-            "is_windows_only_game": platform.is_windows_only_game,
-            "effective_platform": platform.effective_platform,
-            "compat_tool_mapped": platform.compat_tool_mapped,
+            "keys_ready": platform.missing_keys.is_empty(),
+            "missing_keys": platform.missing_keys,
             "warning": warning,
             "cover": g.cover,
         }));
@@ -328,23 +311,18 @@ pub async fn game_details(
         (fixes, snaps.len())
     };
 
-    let platform = install::analyze_app_platform(&state.paths, appid, None, None);
+    let platform = install::analyze_app(&state.paths, appid, None);
     let warning =
-        install::format_missing_macos_keys_warning(appid, &platform.missing_macos_keys);
+        install::format_missing_keys_warning(appid, &platform.missing_keys);
 
     Json(json!({
         "appid": appid,
         "name": name,
         "installed": installed,
         "managed": managed,
-        "macos_depots": platform.macos_depots,
-        "windows_depots": platform.windows_depots,
-        "missing_macos_keys": platform.missing_macos_keys,
-        "macos_ready": platform.missing_macos_keys.is_empty(),
-        "is_windows_manifest": platform.is_windows_manifest,
-        "is_windows_only_game": platform.is_windows_only_game,
-        "effective_platform": platform.effective_platform,
-        "compat_tool_mapped": platform.compat_tool_mapped,
+        "depots": platform.depots,
+        "missing_keys": platform.missing_keys,
+        "keys_ready": platform.missing_keys.is_empty(),
         "warning": warning,
         "fixes": fix_list,
         "vault_snapshots": snapshots_len,
@@ -356,7 +334,7 @@ pub async fn game_details(
 pub async fn build_game_depots(
     client: &reqwest::Client,
     db: &Mutex<Database>,
-    paths: &MacLuaPaths,
+    paths: &DarkLuaPaths,
     appid: u32,
 ) -> Value {
     let lua_path = paths.stplug_in_dir().join(format!("{appid}.lua"));
@@ -383,7 +361,7 @@ pub async fn build_game_depots(
     all_ids.remove(&appid);
 
     let all_keys = depotkeys::collect_keys(paths.stplug_in_dir());
-    let store_dir = paths.sls_manifests_dir();
+    let store_dir = paths.manifest_store_dir();
     let depotcache_dir = paths.depotcache_dir();
 
     let mut sorted_ids: Vec<u32> = all_ids.into_iter().collect();
@@ -551,7 +529,7 @@ pub async fn remove_game(
     Json(json!({
         "ok": true,
         "appid": target_id,
-        "message": format!("{name} removed from MacLua"),
+        "message": format!("{name} removed from DarkLua"),
     }))
     .into_response()
 }
@@ -651,7 +629,7 @@ pub async fn add_game(
             .await;
     let target_id = parent_id.unwrap_or(aid);
 
-    let (keys, preferred_source, auto_update, prefer_fex) = {
+    let (keys, preferred_source, auto_update) = {
         let db = state.db.lock();
         let keys = db.resolve_source_keys(&state.paths);
         let src = payload.source.or_else(|| {
@@ -661,10 +639,7 @@ pub async fn add_game(
                 .or_else(|| db.get_setting_str("manifest_source").ok().flatten())
         });
         let au = db.get_setting_bool("auto_update_apps", true).unwrap_or(true);
-        let pf = db
-            .get_setting_bool("notproton_prefer_fex", false)
-            .unwrap_or(false);
-        (keys, src, au, pf)
+        (keys, src, au)
     };
 
     let target_gids: std::collections::HashMap<u32, String> =
@@ -676,7 +651,7 @@ pub async fn add_game(
             .filter_map(|d| d.gid.filter(|g| !g.is_empty()).map(|g| (d.id, g)))
             .collect();
 
-    let req_depots = install::required_macos_depots(&state.paths, target_id);
+    let req_depots = install::required_depots(&state.paths, target_id);
     match sources::fetch_game(
         &state.http_client,
         target_id,
@@ -731,21 +706,12 @@ pub async fn add_game(
                 &extracted.lua,
             );
 
-            let win_hint = sources::detect_windows_manifest_from_blobs(&extracted.manifests);
-            let platform = install::analyze_app_platform(&state.paths, target_id, None, win_hint);
-            let warning = install::format_missing_macos_keys_warning(
+            let platform = install::analyze_app(&state.paths, target_id, None);
+            let warning = install::format_missing_keys_warning(
                 target_id,
-                &platform.missing_macos_keys,
+                &platform.missing_keys,
             );
 
-            let np_status = if platform.is_windows_manifest {
-                let p_c = state.paths.clone();
-                tokio::task::spawn_blocking(move || notproton::detect_status(&p_c, prefer_fex))
-                    .await
-                    .ok()
-            } else {
-                None
-            };
 
             let game_name = payload.name.unwrap_or_else(|| {
                 catalog::resolve_name_local(target_id, Some(&state.paths), Some(&state.db))
@@ -766,16 +732,10 @@ pub async fn add_game(
                 "newest_creation_time": extracted.newest_creation_time,
                 "checked_sources": extracted.checked_sources,
                 "manifests_count": extracted.manifests.len(),
-                "macos_depots": platform.macos_depots,
-                "windows_depots": platform.windows_depots,
-                "missing_macos_keys": platform.missing_macos_keys,
-                "macos_ready": platform.missing_macos_keys.is_empty(),
-                "is_windows_manifest": platform.is_windows_manifest,
-                "is_windows_only_game": platform.is_windows_only_game,
-                "effective_platform": platform.effective_platform,
-                "compat_tool_mapped": platform.compat_tool_mapped,
-                "notproton": np_status,
-                "restart_required": synced_keys > 0 || platform.missing_macos_keys.is_empty(),
+                "depots": platform.depots,
+                "missing_keys": platform.missing_keys,
+                "keys_ready": platform.missing_keys.is_empty(),
+                "restart_required": synced_keys > 0 || platform.missing_keys.is_empty(),
                 "warning": warning,
                 "message": warning.clone().unwrap_or_else(|| format!("Added {} ({}) with all DLCs included.", target_id, extracted.source)),
             }))
@@ -920,145 +880,4 @@ pub async fn collection_add(
         "enqueued": enqueued,
     }))
     .into_response()
-}
-
-// GET /notproton/status
-pub async fn notproton_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    let prefer_fex = state
-        .db
-        .lock()
-        .get_setting_bool("notproton_prefer_fex", false)
-        .unwrap_or(false);
-    let paths_c = state.paths.clone();
-    match tokio::task::spawn_blocking(move || notproton::detect_status(&paths_c, prefer_fex)).await
-    {
-        Ok(st) => Json(json!({ "ok": true, "status": st })).into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        )
-            .into_response(),
-    }
-}
-
-// POST /notproton/install
-pub async fn notproton_install(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    match notproton::install_notproton(&state.http_client, &state.paths, true).await {
-        Ok(rep) => Json(serde_json::to_value(rep).unwrap_or_else(|_| json!({"ok": true})))
-            .into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        )
-            .into_response(),
-    }
-}
-
-// POST /notproton/configure
-pub async fn notproton_configure(
-    State(state): State<Arc<AppState>>,
-    Json(payload): Json<NotProtonConfigurePayload>,
-) -> impl IntoResponse {
-    let Some(aid) = payload.appid.filter(|&a| a > 0) else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": "AppID non valido" })),
-        )
-            .into_response();
-    };
-
-    let prefer_fex = payload.prefer_fex.unwrap_or_else(|| {
-        state
-            .db
-            .lock()
-            .get_setting_bool("notproton_prefer_fex", false)
-            .unwrap_or(false)
-    });
-
-    let mut installed_now = false;
-    if payload.install_if_missing.unwrap_or(false) {
-        let p_check = state.paths.clone();
-        let st =
-            tokio::task::spawn_blocking(move || notproton::detect_status(&p_check, prefer_fex))
-                .await
-                .ok();
-        if st.is_some_and(|s| !s.notproton_installed) {
-            if let Ok(inst) =
-                notproton::install_notproton(&state.http_client, &state.paths, true).await
-            {
-                installed_now = !inst.already_installed;
-            }
-        }
-    }
-
-    let paths_c = state.paths.clone();
-    let tool = payload.tool.clone();
-    let res = tokio::task::spawn_blocking(move || {
-        notproton::configure_game_compat(&paths_c, aid, tool.as_deref(), prefer_fex)
-    })
-    .await;
-
-    match res {
-        Ok(Ok(rep)) => {
-            let _ = state.db.lock().record_fix(
-                aid,
-                "notproton_compat",
-                &json!({
-                    "tool": rep.tool_name,
-                    "flavor": rep.flavor,
-                    "installed_now": installed_now,
-                }),
-            );
-            let mut val = serde_json::to_value(rep).unwrap_or_else(|_| json!({"ok": true}));
-            if let Some(obj) = val.as_object_mut() {
-                obj.insert("installed_now".into(), Value::Bool(installed_now));
-            }
-            Json(val).into_response()
-        }
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        )
-            .into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        )
-            .into_response(),
-    }
-}
-
-// POST /notproton/open
-pub async fn notproton_open(
-    State(state): State<Arc<AppState>>,
-    Json(payload): Json<NotProtonOpenPayload>,
-) -> impl IntoResponse {
-    let target = payload
-        .target
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("app");
-
-    if target.eq_ignore_ascii_case("app") {
-        let p_c = state.paths.clone();
-        let st = tokio::task::spawn_blocking(move || notproton::detect_status(&p_c, false))
-            .await
-            .ok();
-        if let Some(app_path) = st.and_then(|s| s.notproton_app_path) {
-            let ok = notproton::launch_notproton(Some(&app_path));
-            return Json(json!({ "ok": ok, "opened": app_path })).into_response();
-        }
-        let opened = notproton::open_known_url("notproton");
-        return Json(json!({ "ok": opened.is_some(), "url": opened })).into_response();
-    }
-
-    match notproton::open_known_url(target) {
-        Some(url) => Json(json!({ "ok": true, "url": url })).into_response(),
-        None => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": format!("Target non supportato: {target}") })),
-        )
-            .into_response(),
-    }
 }

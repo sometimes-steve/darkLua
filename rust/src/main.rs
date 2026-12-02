@@ -1,5 +1,5 @@
 use clap::Parser;
-use maclua::cli::{run_cli, Cli};
+use darklua::cli::{run_cli, Cli};
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]

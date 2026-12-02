@@ -20,12 +20,9 @@ use crate::engine::adler::steam_adler32;
 use crate::engine::cipher::{decrypt_chunk, CipherError};
 use crate::engine::decompress::{decompress_chunk, DecompressError};
 use crate::engine::manifest::{
-    ManifestChunk, ManifestFileEntry, FLAG_DIRECTORY, FLAG_EXECUTABLE, FLAG_SYMLINK,
+    ManifestChunk, ManifestFileEntry, FLAG_DIRECTORY, FLAG_SYMLINK,
 };
 use crate::util::paths::{normalize_relative_path, PathError};
-
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 
 pub const DEFAULT_CDN_BASES: &[&str] = &["https://cache10-fra2.steamcontent.com"];
 pub const CHUNK_TIMEOUT_SECS: u64 = 30;
@@ -192,32 +189,8 @@ pub async fn download_file(
         return Ok(rel);
     }
 
-    // Symlink entry (validate link target stays relative / safe)
+    // Symlink entries are not materialized on Windows (they need elevated privileges).
     if (entry.flags & FLAG_SYMLINK) != 0 {
-        #[cfg(unix)]
-        {
-            let target_raw = entry
-                .link_target
-                .as_deref()
-                .unwrap_or("")
-                .replace('\\', "/");
-            if target_raw.starts_with('/') || target_raw.contains('\0') {
-                return Err(FetchError::Path(PathError::InsecureRelativePath(target_raw)));
-            }
-            if let Some(parent) = dest.parent() {
-                fs::create_dir_all(parent).map_err(|e| FetchError::Io {
-                    file: rel.clone(),
-                    source: e,
-                })?;
-            }
-            if dest.symlink_metadata().is_ok() {
-                let _ = fs::remove_file(&dest);
-            }
-            std::os::unix::fs::symlink(&target_raw, &dest).map_err(|e| FetchError::Io {
-                file: rel.clone(),
-                source: e,
-            })?;
-        }
         return Ok(rel);
     }
 
@@ -268,7 +241,6 @@ pub async fn download_file(
         if let Some(ref cb) = progress {
             cb(entry.size);
         }
-        apply_exec_bit_if_needed(&dest, entry.flags);
         return Ok(rel);
     }
 
@@ -411,17 +383,5 @@ pub async fn download_file(
         }
     }
 
-    apply_exec_bit_if_needed(&dest, entry.flags);
     Ok(rel)
-}
-
-fn apply_exec_bit_if_needed(dest: &Path, flags: u32) {
-    #[cfg(unix)]
-    if (flags & FLAG_EXECUTABLE) != 0 {
-        let _ = fs::set_permissions(dest, fs::Permissions::from_mode(0o755));
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (dest, flags);
-    }
 }
