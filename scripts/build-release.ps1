@@ -9,9 +9,9 @@ $Stage = Join-Path $Dist "stage"
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
 Remove-Item -Recurse -Force $Stage -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force (Join-Path $Stage "bin") | Out-Null
+New-Item -ItemType Directory -Force $Stage | Out-Null
 foreach ($b in "darklua.exe", "darklua-gui.exe") {
-    Copy-Item (Join-Path $Root "rust\target\release\$b") (Join-Path $Stage "bin\$b")
+    Copy-Item (Join-Path $Root "rust\target\release\$b") (Join-Path $Stage $b)
 }
 foreach ($f in "install.ps1", "uninstall.ps1") {
     Copy-Item (Join-Path $Root $f) $Stage
