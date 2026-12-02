@@ -10,7 +10,7 @@ if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
 Remove-Item -Recurse -Force $Stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $Stage | Out-Null
-foreach ($b in "darklua.exe", "darklua-gui.exe") {
+foreach ($b in "darklua.exe") {
     Copy-Item (Join-Path $Root "rust\target\release\$b") (Join-Path $Stage $b)
 }
 

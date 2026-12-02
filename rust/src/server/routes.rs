@@ -591,18 +591,18 @@ pub async fn api_list() -> impl IntoResponse {
         "ok": true,
         "success": true,
         "sources": [
-            { "id": "auto", "name": "Auto Smart (Versione più recente: Sushi + Ryuu + Hubcap + Morrenus)", "requires_key": false },
-            { "id": "sushi", "name": "Sushi (GitHub Raw - Gratuito / Windows)", "requires_key": false },
-            { "id": "ryuu", "name": "Ryuu (Database Pubblico - Gratuito)", "requires_key": false },
-            { "id": "hubcap", "name": "Hubcap (hubcapmanifest.com - Chiave Hubcap)", "requires_key": true },
-            { "id": "morrenus", "name": "Morrenus (manifest.morrenus.xyz - Chiave Morrenus)", "requires_key": true }
+            { "id": "auto", "name": "Auto Smart (newest version: Sushi + Ryuu + Hubcap + Morrenus)", "requires_key": false },
+            { "id": "sushi", "name": "Sushi (GitHub Raw - Free / Windows)", "requires_key": false },
+            { "id": "ryuu", "name": "Ryuu (Public Database - Free)", "requires_key": false },
+            { "id": "hubcap", "name": "Hubcap (hubcapmanifest.com - Hubcap key)", "requires_key": true },
+            { "id": "morrenus", "name": "Morrenus (manifest.morrenus.xyz - Morrenus key)", "requires_key": true }
         ],
         "apis": [
-            { "name": "auto", "display_name": "Auto Smart (Versione più recente - Consigliato)", "needs_key": false },
-            { "name": "sushi", "display_name": "Sushi (GitHub / Gratuito)", "needs_key": false },
-            { "name": "ryuu", "display_name": "Ryuu (Manifest DB / Gratuito)", "needs_key": false },
-            { "name": "hubcap", "display_name": "Hubcap (Richiede API Key Hubcap)", "needs_key": true },
-            { "name": "morrenus", "display_name": "Morrenus (Richiede API Key Morrenus)", "needs_key": true }
+            { "name": "auto", "display_name": "Auto Smart (newest version - Recommended)", "needs_key": false },
+            { "name": "sushi", "display_name": "Sushi (GitHub / Free)", "needs_key": false },
+            { "name": "ryuu", "display_name": "Ryuu (Manifest DB / Free)", "needs_key": false },
+            { "name": "hubcap", "display_name": "Hubcap (Requires Hubcap API key)", "needs_key": true },
+            { "name": "morrenus", "display_name": "Morrenus (Requires Morrenus API key)", "needs_key": true }
         ]
     }))
 }
@@ -630,7 +630,7 @@ pub async fn add_game(
     let Some(aid) = payload.appid.filter(|&a| a > 0) else {
         return (
             StatusCode::BAD_REQUEST,
-            Json(json!({"ok": false, "error": "AppID non valido"})),
+            Json(json!({"ok": false, "error": "Invalid AppID"})),
         )
             .into_response();
     };
@@ -688,7 +688,7 @@ pub async fn add_game(
             {
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({"ok": false, "error": format!("Importazione fallita: {e}")})),
+                    Json(json!({"ok": false, "error": format!("Import failed: {e}")})),
                 )
                     .into_response();
             }
@@ -701,7 +701,7 @@ pub async fn add_game(
                 Ok(Err(e)) => {
                     return (
                         StatusCode::INTERNAL_SERVER_ERROR,
-                        Json(json!({"ok": false, "error": format!("Sincronizzazione licenze fallita: {e}")})),
+                        Json(json!({"ok": false, "error": format!("License sync failed: {e}")})),
                     )
                         .into_response();
                 }
@@ -756,7 +756,7 @@ pub async fn add_game(
             StatusCode::NOT_FOUND,
             Json(json!({
                 "ok": false,
-                "error": format!("Impossibile reperire i file per {target_id}: {e}"),
+                "error": format!("Could not retrieve files for {target_id}: {e}"),
             })),
         )
             .into_response(),

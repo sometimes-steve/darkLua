@@ -413,6 +413,15 @@ pub async fn run_gui(
             steamhook::disable_hook(&p);
         })
         .await;
+        // Steam must start after darkLua so it picks up the hook and new games: close it now
+        // (unless a managed game is running, which would be killed with it).
+        let p2 = state.paths.clone();
+        if tokio::task::spawn_blocking(move || steamhook::running_managed_appids(&p2).is_empty())
+            .await
+            .unwrap_or(true)
+        {
+            steamhook::close_steam(&state.paths).await;
+        }
         open_window(&url, "1000,860");
         // Quit when the window is closed: the page polls every ~1.5s (a minimized window may be
         // throttled to once a minute), so 90s of silence after it first connected means it is

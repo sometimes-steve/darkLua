@@ -67,19 +67,19 @@ pub struct ExtractedGame {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SourceError {
-    #[error("richiesta di rete fallita: {0}")]
+    #[error("network request failed: {0}")]
     Network(#[from] reqwest::Error),
-    #[error("archivio zip non valido o corrotto: {0}")]
+    #[error("invalid or corrupt zip archive: {0}")]
     Zip(#[from] zip::result::ZipError),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("nessun database disponibile per questo appid: {0}")]
+    #[error("no database available for this appid: {0}")]
     NotFound(u32),
-    #[error("chiave API richiesta per la sorgente {0}")]
+    #[error("API key required for source {0}")]
     ApiKeyRequired(&'static str),
-    #[error("payload remoto oltre il limite di sicurezza ({0} byte)")]
+    #[error("remote payload exceeds the safety limit ({0} bytes)")]
     PayloadTooLarge(usize),
-    #[error("errore durante l'estrazione sicura: {0}")]
+    #[error("error during safe extraction: {0}")]
     Extraction(String),
 }
 
@@ -255,7 +255,7 @@ pub async fn check_sources(
             needs_key: false,
             configured: true,
             description:
-                "Database gratuito GitHub (principalmente manifest Windows, nessuna chiave richiesta)"
+                "Free GitHub database (mostly Windows manifests, no key required)"
                     .to_string(),
         },
         SourceStatus {
@@ -264,7 +264,7 @@ pub async fn check_sources(
             available: ryuu_available,
             needs_key: false,
             configured: true,
-            description: "Database pubblico di manifest (nessuna chiave richiesta)".to_string(),
+            description: "Public manifest database (no key required)".to_string(),
         },
         SourceStatus {
             name: "hubcap".to_string(),
@@ -272,7 +272,7 @@ pub async fn check_sources(
             available: hubcap_available,
             needs_key: true,
             configured: hubcap_key.is_some(),
-            description: "Database HubcapManifest (hubcapmanifest.com - richiede chiave Hubcap)"
+            description: "HubcapManifest database (hubcapmanifest.com - requires Hubcap key)"
                 .to_string(),
         },
         SourceStatus {
@@ -281,7 +281,7 @@ pub async fn check_sources(
             available: morrenus_available,
             needs_key: true,
             configured: morrenus_key.is_some(),
-            description: format!("Database Morrenus ({morrenus_base} - richiede chiave Morrenus)"),
+            description: format!("Database Morrenus ({morrenus_base} - requires Morrenus key)"),
         },
     ]
 }
@@ -844,7 +844,7 @@ pub fn extract_zip_payload(
     let mut archive = zip::ZipArchive::new(reader)?;
 
     if archive.len() > MAX_ENTRIES {
-        return Err(SourceError::Extraction("troppi file nello zip".into()));
+        return Err(SourceError::Extraction("too many files in zip".into()));
     }
 
     // Pass 1: validate every entry metadata before reading any data
@@ -858,20 +858,20 @@ pub fn extract_zip_payload(
         total_expanded = total_expanded.saturating_add(file.size());
         if total_expanded > MAX_EXPANDED_BYTES {
             return Err(SourceError::Extraction(
-                "archivio espanso oltre il limite di 1GB".into(),
+                "archive expands beyond the 1GB limit".into(),
             ));
         }
 
         let normalized = file.name().replace('\\', "/");
         if normalized.starts_with('/') || normalized.split('/').any(|p| p == "..") {
             return Err(SourceError::Extraction(format!(
-                "percorso non sicuro nello zip: {normalized}"
+                "unsafe path in zip: {normalized}"
             )));
         }
         if let Some(mode) = file.unix_mode() {
             if (mode & 0o170000) == 0o120000 {
                 return Err(SourceError::Extraction(format!(
-                    "symlink vietato nello zip: {normalized}"
+                    "symlink not allowed in zip: {normalized}"
                 )));
             }
         }
@@ -889,7 +889,7 @@ pub fn extract_zip_payload(
 
     if lua_indices.len() != 1 {
         return Err(SourceError::Extraction(format!(
-            "nello zip manca {want_lua_name} (o duplicato)"
+            "zip is missing {want_lua_name} (or has a duplicate)"
         )));
     }
 
@@ -904,13 +904,13 @@ pub fn extract_zip_payload(
             )));
         }
         String::from_utf8(raw)
-            .map_err(|_| SourceError::Extraction(format!("{want_lua_name} non è UTF-8 valido")))?
+            .map_err(|_| SourceError::Extraction(format!("{want_lua_name} is not valid UTF-8")))?
     };
 
     let parsed = parse_lua(&lua_text);
     if !parsed.bare.contains(&appid) && !parsed.keys.contains_key(&appid) {
         return Err(SourceError::Extraction(format!(
-            "il file lua scaricato non appartiene all'appid {appid}"
+            "the downloaded lua file does not belong to appid {appid}"
         )));
     }
 

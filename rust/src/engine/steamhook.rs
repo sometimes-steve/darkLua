@@ -229,6 +229,38 @@ pub fn is_steam_running() -> bool {
 
 }
 
+/// Cleanly quits Steam (graceful `-shutdown`, then force-kill if it lingers). No-op if not running.
+pub async fn close_steam(paths: &DarkLuaPaths) {
+    if !is_steam_running() {
+        return;
+    }
+    let steam_exe = paths.steam_root().join("steam.exe");
+    if steam_exe.is_file() {
+        let _ = tokio::process::Command::new(&steam_exe)
+            .arg("-shutdown")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .await;
+    }
+    let mut stopped = false;
+    for _ in 0..50 {
+        if !is_steam_running() {
+            stopped = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    if !stopped {
+        let _ = tokio::task::spawn_blocking(|| {
+            win_cmd("taskkill", &["/F", "/IM", "steam.exe"]);
+            win_cmd("taskkill", &["/F", "/IM", "steamwebhelper.exe"]);
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(800)).await;
+    }
+}
+
 /// Cleanly quits Steam, reconciles licenses while Steam is stopped (preventing Steam exit overwrite),
 /// and relaunches Steam with `-cef-enable-debugging`.
 pub async fn restart_steam(paths: &DarkLuaPaths, auto_update_apps: bool) -> Value {
@@ -238,31 +270,7 @@ pub async fn restart_steam(paths: &DarkLuaPaths, auto_update_apps: bool) -> Valu
 
         {
         let steam_exe = paths.steam_root().join("steam.exe");
-        // Ask Steam to shut down gracefully, then force-kill if it lingers.
-        if steam_exe.is_file() {
-            let _ = tokio::process::Command::new(&steam_exe)
-                .arg("-shutdown")
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .await;
-        }
-        let mut stopped = false;
-        for _ in 0..50 {
-            if !is_steam_running() {
-                stopped = true;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-        if !stopped {
-            let _ = tokio::task::spawn_blocking(|| {
-                win_cmd("taskkill", &["/F", "/IM", "steam.exe"]);
-                win_cmd("taskkill", &["/F", "/IM", "steamwebhelper.exe"]);
-            })
-            .await;
-            tokio::time::sleep(Duration::from_millis(800)).await;
-        }
+        close_steam(paths).await;
 
         // Reconcile licenses while Steam is fully closed
         let paths_clone = paths.clone();

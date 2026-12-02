@@ -19,18 +19,7 @@ pub const BRIDGE_NAME: &str = "darklua-bridge";
 /// Resolves the preferred binary for launchers: the installed copy when present, else the
 /// currently running executable.
 pub fn preferred_binary_path(paths: &DarkLuaPaths) -> PathBuf {
-    // Prefer the CLI sitting next to the running exe (the GUI launcher doesn't serve the bridge).
-    if let Ok(me) = std::env::current_exe() {
-        let sibling = me.with_file_name("darklua.exe");
-        if sibling.is_file() {
-            return sibling;
-        }
-    }
-    let installed = paths.installed_binary();
-    if installed.is_file() {
-        return installed;
-    }
-    std::env::current_exe().unwrap_or(installed)
+    std::env::current_exe().unwrap_or_else(|_| paths.installed_binary())
 }
 
 pub fn ensure_agent_path(paths: &DarkLuaPaths) -> PathBuf {
