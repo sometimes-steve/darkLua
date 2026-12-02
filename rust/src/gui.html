@@ -93,9 +93,6 @@
   input[type=text]:focus { border-color: var(--lcyan); }
   .results { margin-top: 8px; background: var(--black); border: 2px solid var(--gray); max-height: 240px; overflow: auto; }
   .results:empty { display: none; }
-  .srcs { margin-top: 8px; color: var(--gray); }
-  .srcs:empty { display: none; }
-  .src { display: flex; justify-content: space-between; align-items: center; padding: 1px 4px; }
   .hit { display: flex; align-items: center; gap: 10px; padding: 2px 8px; cursor: pointer; color: var(--gray); }
   .hit:hover { background: var(--cyan); color: var(--black); }
   .hit.sel { background: var(--lgreen); color: var(--black); }
@@ -119,6 +116,32 @@
   #toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 5; display: none; max-width: 80%;
     background: var(--red); color: var(--white); border: 4px double var(--white); box-shadow: 8px 8px 0 var(--black); padding: 6px 16px; }
   @media (max-width: 720px) { .logo { font-size: 9px; } .win { grid-template-columns: 1fr; } .win .ctl { grid-column: 1; padding: 8px 14px 0; } }
+
+  /* ---------- tabs ---------- */
+  .tabs { display: flex; gap: 12px; margin: 0 8px 16px 0; }
+  .tabs button { padding: 3px 18px; font-size: 16px; }
+  .tabs button.active { background: var(--yellow); }
+
+  /* ---------- game lists ---------- */
+  .glist { background: var(--black); border: 2px solid var(--gray); max-height: 560px; overflow: auto; }
+  .glist:empty { display: none; }
+  .game { display: flex; align-items: center; gap: 12px; padding: 5px 8px; border-bottom: 1px solid #222; }
+  .game:last-child { border-bottom: 0; }
+  .game img { width: 92px; height: 43px; object-fit: cover; image-rendering: pixelated; border: 1px solid var(--dgray); background: #000; flex: none; }
+  .game .gi { flex: 1; min-width: 0; }
+  .game .gn { color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .game .gn .id { color: var(--dgray); margin-left: 8px; }
+  .game .gs { color: var(--gray); }
+  .game .gs.ok { color: var(--lgreen); } .game .gs.warn { color: var(--yellow); } .game .gs.bad { color: var(--lred); }
+  .game .ga { display: flex; gap: 8px; flex: none; }
+  .game .asciibar { margin-top: 4px; font-size: 13px; }
+  .game .stats { margin-top: 4px; gap: 14px; }
+  .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
+  .toolbar input { flex: 1; }
+  select { font: inherit; color: var(--black); background: var(--gray); border: 0; padding: 2px 8px; box-shadow: 4px 4px 0 var(--black); cursor: pointer; }
+  .game .rk { color: var(--yellow); margin-right: 8px; }
+  .info { color: var(--gray); margin: 6px 0; }
+  .more { margin-top: 8px; }
 </style>
 </head>
 <body>
@@ -132,7 +155,47 @@
 ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝╚══════╝ ╚═════╝ ╚═╝  ╚═╝</pre>
 <canvas id="copper"></canvas>
 
-<!-- 01 HOOK -->
+<div class="tabs">
+  <button id="t-setup" class="active">Setup</button>
+  <button id="t-library" disabled title="Finish the setup steps first">Library</button>
+  <button id="t-avail" disabled title="Finish the setup steps first">Available</button>
+</div>
+
+<!-- LIBRARY -->
+<div id="tab-library" class="hidden">
+<section class="win" id="c-lib">
+  <div class="bar"><span class="no">05</span><span class="ttl">Your library</span><span class="shade">░▒▓</span></div>
+  <div class="desc">Games you added. Download them into your Steam library folder, or remove them.</div>
+  <div class="ctl"><span class="pill" id="p-lib">…</span><button id="b-lib">Refresh</button></div>
+  <div class="extra"><div class="glist" id="lib-list"></div><div class="info" id="lib-note"></div></div>
+</section>
+</div>
+
+<!-- AVAILABLE -->
+<div id="tab-avail" class="hidden">
+<section class="win" id="c-avail">
+  <div class="bar"><span class="no">06</span><span class="ttl">Available to download</span><span class="shade">░▒▓</span></div>
+  <div class="desc">Every game the Sushi source can provide. Search, then add a game to your library.</div>
+  <div class="ctl"><span class="pill" id="p-cat">…</span><button id="b-cat">Refresh list</button></div>
+  <div class="extra">
+    <div class="toolbar"><input type="text" id="q" placeholder="filter by name or AppID..." autocomplete="off" spellcheck="false">
+      <select id="sort" title="Sort by a public Steam list">
+        <option value="name">Name (A-Z)</option>
+        <option value="sellers">Top Sellers</option>
+        <option value="played">Most Played</option>
+        <option value="rated">Top Rated</option>
+        <option value="wishlist">Most Wishlisted</option>
+      </select></div>
+    <div class="info" id="cat-info"></div>
+    <div class="glist" id="cat-list"></div>
+    <div class="more"><button id="b-more" class="secondary hidden">Show more</button></div>
+  </div>
+</section>
+</div>
+
+<!-- SETUP -->
+<div id="tab-setup">
+<div class="toolbar"><div class="info" id="setup-info" style="flex:1"></div><button id="b-setup">Run all steps</button></div>
 <section class="win" id="c-hook">
   <div class="bar"><span class="no">01</span><span class="ttl">Steam hook</span><span class="shade">░▒▓</span></div>
   <div class="desc">Turns on Steam's debug-port marker and the start-at-login launcher so darkLua can keep your library in sync. Switch off to remove both.</div>
@@ -140,66 +203,26 @@
     <label class="switch"><input type="checkbox" id="t-hook"><span class="slider"></span></label></div>
 </section>
 
-<!-- 02 BRIDGE -->
 <section class="win" id="c-bridge">
   <div class="bar"><span class="no">02</span><span class="ttl">Bridge</span><span class="shade">░▒▓</span></div>
-  <div class="desc">The local background service on 127.0.0.1:6767 that adds games and runs downloads.</div>
+  <div class="desc">The local background service on 127.0.0.1:6767 that adds games and runs downloads. It starts by itself when you add or download a game.</div>
   <div class="ctl"><span class="pill" id="p-bridge">…</span><button id="b-bridge">Open bridge</button></div>
 </section>
 
-<!-- 03 STEAM -->
 <section class="win" id="c-steam">
   <div class="bar"><span class="no">03</span><span class="ttl">Steam</span><span class="shade">░▒▓</span></div>
   <div class="desc" id="d-steam">Starts Steam with the debug port so darkLua can sync your library. A running Steam is closed cleanly first.</div>
   <div class="ctl"><span class="pill" id="p-steam">…</span><button id="b-steam">Launch Steam</button></div>
 </section>
 
-<!-- 04 ACCOUNT -->
 <section class="win" id="c-acct">
   <div class="bar"><span class="no">04</span><span class="ttl">Account</span><span class="shade">░▒▓</span></div>
   <div class="desc">The Steam account added games are stamped with (shown as owner in Steam). Click one to use it. Switch on the toggle to block an account so it is never used.</div>
   <div class="ctl"><span class="pill" id="p-acct">…</span><button id="b-acct">Refresh</button></div>
   <div class="extra"><div class="results" id="acct-list"></div></div>
 </section>
+</div>
 
-<!-- 05 ADD -->
-<section class="win" id="c-add">
-  <div class="bar"><span class="no">05</span><span class="ttl">Add a game</span><span class="shade">░▒▓</span></div>
-  <div class="desc">Search by name or type an AppID, pick the game, then add it. Needs the bridge running.</div>
-  <div class="ctl"><span class="pill" id="p-add">no game selected</span><button id="b-add" disabled>Add game</button></div>
-  <div class="extra">
-    <input type="text" id="q" placeholder="search steam games... (e.g. portal 2, or 620)" autocomplete="off" spellcheck="false">
-    <div class="results" id="results"></div>
-    <div class="srcs" id="srcs"></div>
-    <div class="msg" id="add-msg"></div>
-  </div>
-</section>
-
-<!-- 06 DOWNLOAD -->
-<section class="win" id="c-dl">
-  <div class="bar"><span class="no">06</span><span class="ttl">Download</span><span class="shade">░▒▓</span></div>
-  <div class="desc" id="d-dl">Pulls the game files straight from Steam's CDN into your Steam library folder.</div>
-  <div class="ctl"><span class="pill" id="p-dl">idle</span>
-    <button id="b-dl" disabled>Download</button><button id="b-cancel" class="danger hidden">Cancel</button></div>
-  <div class="extra" id="dl-box">
-    <div class="asciibar" id="bar"></div>
-    <div class="stats">
-      <span><b id="s-pct">0%</b> done</span>
-      <span><b id="s-mb">0</b>/<b id="s-total">0</b> MB</span>
-      <span><b id="s-speed">0</b> MB/s</span>
-      <span>ETA <b id="s-eta">--</b></span>
-      <span id="s-name"></span>
-    </div>
-    <div class="msg" id="dl-msg"></div>
-  </div>
-</section>
-<!-- 07 LIBRARY -->
-<section class="win" id="c-lib">
-  <div class="bar"><span class="no">07</span><span class="ttl">Library</span><span class="shade">░▒▓</span></div>
-  <div class="desc">Games added through darkLua. Remove one to take it out of your Steam library.</div>
-  <div class="ctl"><span class="pill" id="p-lib">…</span><button id="b-lib">Refresh</button></div>
-  <div class="extra"><div class="results" id="lib-list"></div></div>
-</section>
 <div class="sep">────────────────────────────────────────────────────────────────────────────────────────────────────────────────────</div>
 </div>
 <div id="toast"></div>
@@ -251,23 +274,20 @@ const VGA = ["#aa0000","#ff5555","#ffff55","#55ff55","#55ffff","#5555ff","#aa00a
 })();
 
 
-/* ASCII progress bar: █ done, ▓▒ leading edge, ░ remaining */
-function setBar(frac) {
-  const W = 52; frac = Math.max(0, Math.min(1, frac));
-  const filled = Math.floor(frac * W); const rem = W - filled;
-  let s = "█".repeat(filled);
-  if (rem > 0) s += "▓"; if (rem > 1) s += "▒"; if (rem > 2) s += "░".repeat(rem - 2);
-  $("bar").textContent = s.slice(0, W) + "  " + (frac * 100).toFixed(0).padStart(3, " ") + "%";
-}
-
 /* ======================= app logic ======================= */
 const TOKEN = (location.hash || "").replace(/^#/, "");
 history.replaceState(null, "", location.pathname);   // keep the token out of the address bar
 function $(id) { return document.getElementById(id); }
 let S = {};            // last /api/state
-let selected = null;   // {appid, name}
-let addedAppId = null; // game successfully added this session
 let busy = {};
+let L = [];            // library games
+let Q = {};            // download queue snapshot
+let CAT = { games: [], loading: false, error: null, updated: 0 };
+let CH = { lists: {}, loading: false, error: null, updated: 0 };   // public Steam charts
+const SORT_NAMES = { sellers: "Top Sellers", played: "Most Played", rated: "Top Rated", wishlist: "Most Wishlisted" };
+let rankOf = null;     // appid -> rank for the chart currently sorted by
+let shown = 150;       // rows currently rendered in the Available list
+const libIds = () => new Set(L.map((g) => g.appid));
 
 function toast(t, ms = 4000) {
   const el = $("toast"); el.textContent = "! " + t; el.style.display = "block";
@@ -291,13 +311,46 @@ function withBusy(key, btn, fn) {
     try { await fn(); } finally { busy[key] = false; await refresh(); }
   };
 }
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function cover(id) { return "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/" + id + "/header.jpg"; }
+function thumb(src) { const img = el("img"); img.alt = ""; img.loading = "lazy"; img.src = src; img.onerror = () => (img.style.visibility = "hidden"); return img; }
+
+/* ---------- tabs ---------- */
+const TABS = ["library", "avail", "setup"];
+let ACCT_OK = false, wasDone = false, curTab = "setup";
+function setupDone() { return !!(S.hook_enabled && S.bridge_running && S.steam_running && S.cdp_active && ACCT_OK); }
+function applyLock() {
+  const done = setupDone();
+  ["library", "avail"].forEach((n) => { $("t-" + n).disabled = !done; $("t-" + n).title = done ? "" : "Finish the setup steps first"; });
+  $("setup-info").textContent = done ? "Setup complete." : "Finish all four steps to unlock Library and Available.";
+  if (!done && curTab !== "setup") showTab("setup");
+  if (done && !wasDone && curTab === "setup") showTab("library");
+  wasDone = done;
+}
+function showTab(t) {
+  if (t !== "setup" && !setupDone()) t = "setup";
+  curTab = t;
+  TABS.forEach((n) => { $("tab-" + n).classList.toggle("hidden", n !== t); $("t-" + n).classList.toggle("active", n === t); });
+  if (t === "library") loadLibrary();
+  if (t === "avail") { loadCatalog(); loadCharts(); if (S.bridge_running) loadLibrary(); }
+}
+TABS.forEach((n) => ($("t-" + n).onclick = () => showTab(n)));
+
+/* ---------- bridge helper ---------- */
+async function ensureBridge() {
+  if (S.bridge_running) return true;
+  toast("Starting the bridge...", 2500);
+  const r = await api("/bridge", { method: "POST", body: { running: true } });
+  await refresh();
+  if (r.ok === false) { toast(r.error || "Could not start the bridge"); return false; }
+  return !!S.bridge_running;
+}
 
 /* ---------- state ---------- */
 async function refresh() {
   const s = await api("/state");
   if (!s.ok) return;
   S = s;
-
 
   $("t-hook").checked = !!s.hook_enabled; $("t-hook").disabled = !!busy.hook;
   pill("p-hook", s.hook_enabled ? "on" : "off", s.hook_enabled ? "ok" : "");
@@ -317,18 +370,10 @@ async function refresh() {
   $("b-steam").className = s.steam_running ? "secondary" : "";
   $("b-steam").disabled = !!busy.steam || !s.steam_found;
   card("c-steam", s.steam_running && s.cdp_active, busy.steam);
-
-  updateAddButtons();
-}
-function updateAddButtons() {
-  const canAdd = S.bridge_running && selected && !busy.add;
-  $("b-add").disabled = !canAdd;
-  $("b-add").textContent = addedAppId === (selected && selected.appid) ? "Added" : "Add game";
-  const canDl = S.bridge_running && addedAppId && !busy.dl && !activeFor(addedAppId);
-  $("b-dl").disabled = !canDl;
+  applyLock();
 }
 
-/* ---------- actions ---------- */
+/* ---------- setup actions ---------- */
 $("t-hook").onchange = async (e) => {
   const want = e.target.checked; busy.hook = true; e.target.disabled = true;
   const r = await api("/hook", { method: "POST", body: { enabled: want } });
@@ -349,161 +394,270 @@ $("b-steam").onclick = withBusy("steam", $("b-steam"), async () => {
     if (S.steam_running && S.cdp_active) break; }
 });
 
-/* search + add */
-let searchTimer = null;
-$("q").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(doSearch, 350); });
-async function doSearch() {
-  const q = $("q").value.trim(); const box = $("results"); box.innerHTML = "";
-  if (!q) return;
-  if (!S.bridge_running) { box.innerHTML = '<div class="note">Open the bridge (step 03) to search.</div>'; return; }
-  if (/^\d+$/.test(q)) renderHits([{ appid: +q, name: "AppID " + q }]);
-  const r = await api("/proxy/search?q=" + encodeURIComponent(q));
-  if (r.error && !r.results) { box.innerHTML = ""; const d = document.createElement("div"); d.className = "note"; d.textContent = r.error; box.appendChild(d); return; }
-  renderHits(r.results || []);
-}
-function renderHits(hits) {
-  const box = $("results"); box.innerHTML = "";
-  hits.slice(0, 12).forEach((h) => {
-    const row = document.createElement("div"); row.className = "hit" + (selected && selected.appid === h.appid ? " sel" : "");
-    const img = document.createElement("img"); img.alt = "";
-    if (h.cover) img.src = h.cover; else img.style.visibility = "hidden";
-    img.onerror = () => (img.style.visibility = "hidden");
-    const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = h.name;
-    const id = document.createElement("span"); id.className = "id"; id.textContent = h.appid;
-    row.append(img, nm, id);
-    row.onclick = () => { selected = { appid: h.appid, name: h.name }; pill("p-add", h.name, ""); checkSources(h.appid);
-      $("add-msg").textContent = ""; renderHits(hits); updateAddButtons(); };
-    box.appendChild(row);
-  });
-}
-$("b-add").onclick = async () => {
-  if (!selected) return; busy.add = true; $("b-add").disabled = true;
-  const msg = $("add-msg"); msg.className = "msg"; msg.textContent = "adding... fetching keys and manifests (this can take a bit)";
-  const r = await api("/proxy/add", { method: "POST", body: { appid: selected.appid, name: selected.name } });
-  busy.add = false;
-  if (r.ok) { addedAppId = selected.appid; msg.className = "msg ok"; msg.textContent = r.message || "Added.";
-    pill("p-add", "added", "ok"); card("c-add", true); loadLibrary(); }
-  else { msg.className = "msg bad"; msg.textContent = r.error || "Add failed."; }
-  updateAddButtons();
-};
-
-/* sources being checked for the selected game */
-let srcSeq = 0;
-async function checkSources(appid) {
-  const box = $("srcs"), seq = ++srcSeq;
-  if (!S.bridge_running) { box.textContent = "sources: start the bridge to check them"; return; }
-  box.textContent = "checking sources: Sushi, Ryuu, Hubcap, Morrenus ...";
-  const r = await api("/proxy/check-sources/" + appid);
-  if (seq !== srcSeq) return;
-  if (!r.sources) { box.textContent = "sources: " + (r.error || "check failed"); return; }
-  box.innerHTML = "";
-  r.sources.forEach((s) => {
-    const row = document.createElement("div"); row.className = "src";
-    const st = s.available ? "found" : (s.needs_key && !s.configured) ? "needs key" : "not found";
-    const cls = s.available ? "ok" : (s.needs_key && !s.configured) ? "warn" : "bad";
-    const nm = document.createElement("span"); nm.textContent = (s.available ? "[x] " : "[ ] ") + s.display_name;
-    const v = document.createElement("span"); v.className = "pill " + cls; v.textContent = st;
-    row.append(nm, v); box.appendChild(row);
-  });
-}
-
-/* download + progress */
-let Q = {};
-function activeFor(appid) { return Q.active && Q.active.appid === appid; }
-$("b-dl").onclick = async () => {
-  if (!addedAppId) return; busy.dl = true; $("b-dl").disabled = true;
-  const r = await api("/proxy/install", { method: "POST", body: { appid: addedAppId } });
-  busy.dl = false;
-  if (r.ok === false && !activeFor(addedAppId)) toast("Already queued or running");
-  await pollQueue();
-};
-$("b-cancel").onclick = async () => { if (addedAppId) { await api("/proxy/cancel", { method: "POST", body: { appid: addedAppId } }); await pollQueue(); } };
-const fmtEta = (s) => !s ? "--" : s > 3600 ? Math.floor(s/3600) + "h " + Math.floor(s%3600/60) + "m" : s > 60 ? Math.floor(s/60) + "m " + (s%60) + "s" : s + "s";
-async function pollQueue() {
-  if (!S.bridge_running) { return; }
-  const q = await api("/proxy/queue"); if (q.error && !q.active && !q.history) return; Q = q;
-  const it = q.active || (q.queued || []).find(i => i.appid === addedAppId);
-  const hist = (q.history || []).find && (q.history || []).find(h => h.appid === addedAppId);
-  const live = it && (!addedAppId || it.appid === addedAppId);
-  $("b-cancel").classList.toggle("hidden", !live);
-  if (live) {
-    const frac = Math.max(0, Math.min(1, it.fraction || (it.total_bytes ? it.bytes / it.total_bytes : 0)));
-    setBar(frac);
-    $("s-pct").textContent = (frac * 100).toFixed(1) + "%";
-    $("s-mb").textContent = Math.round(it.mb || 0).toLocaleString();
-    $("s-total").textContent = Math.round(it.total_mb || 0).toLocaleString();
-    $("s-speed").textContent = (it.speed_mbps || 0).toFixed(1);
-    $("s-eta").textContent = fmtEta(it.eta_sec);
-    $("s-name").textContent = it.name || "";
-    pill("p-dl", it.status || "downloading", it.status === "queued" ? "warn" : "ok"); card("c-dl", false, true);
-    $("dl-msg").className = "msg"; $("dl-msg").textContent = it.error || "";
-  } else if (hist) {
-    const failed = hist.status && /error|fail|cancel/i.test(hist.status);
-    pill("p-dl", hist.status || "finished", failed ? "bad" : "ok"); card("c-dl", !failed);
-    if (!failed) setBar(1);
-    $("dl-msg").className = "msg " + (failed ? "bad" : "ok");
-    $("dl-msg").textContent = hist.error || (failed ? "" : "Download finished.");
-  }
-  updateAddButtons();
-}
-
-
-/* account */
+/* ---------- account ---------- */
 async function loadAccounts() {
   const r = await api("/accounts"); if (!r.accounts) return;
   const box = $("acct-list"); box.innerHTML = "";
   const act = r.accounts.find((a) => a.id === r.active);
   pill("p-acct", act ? (act.persona || act.account) : "all blocked", act ? "ok" : "bad");
+  card("c-acct", !!act, false); ACCT_OK = !!act; applyLock();
   r.accounts.forEach((a) => {
-    const row = document.createElement("div");
-    row.className = "hit" + (a.id === r.active ? " sel" : "") + (a.blocked ? " blocked" : "");
-    const nm = document.createElement("span"); nm.className = "nm";
-    nm.textContent = (a.persona || a.account) + (a.account && a.persona !== a.account ? " (" + a.account + ")" : "");
-    const idEl = document.createElement("span"); idEl.className = "id"; idEl.textContent = a.id;
-    const lab = document.createElement("label"); lab.className = "switch"; lab.title = "Never use this account";
+    const row = el("div", "hit" + (a.id === r.active ? " sel" : "") + (a.blocked ? " blocked" : ""));
+    const nm = el("span", "nm", (a.persona || a.account) + (a.account && a.persona !== a.account ? " (" + a.account + ")" : ""));
+    const idEl = el("span", "id", a.id);
+    const lab = el("label", "switch"); lab.title = "Never use this account";
     const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = a.blocked;
-    const sl = document.createElement("span"); sl.className = "slider"; lab.append(cb, sl);
+    lab.append(cb, el("span", "slider"));
     lab.onclick = (e) => e.stopPropagation();
     cb.onchange = async () => { await api("/account-block", { method: "POST", body: { id: a.id, blocked: cb.checked } }); loadAccounts(); };
-    const tag = document.createElement("span"); tag.className = "id"; tag.textContent = "never use";
-    row.append(nm, idEl, tag, lab);
+    row.append(nm, idEl, el("span", "id", "never use"), lab);
     row.onclick = async () => { if (a.blocked) return; await api("/account", { method: "POST", body: { id: a.id } }); loadAccounts(); };
     box.appendChild(row);
   });
 }
 $("b-acct").onclick = loadAccounts;
+$("b-setup").onclick = async () => {
+  if (busy.setup) return; busy.setup = true; $("b-setup").disabled = true;
+  try {
+    if (!S.hook_enabled) { await api("/hook", { method: "POST", body: { enabled: true } }); await refresh(); }
+    if (!S.bridge_running) { await api("/bridge", { method: "POST", body: { running: true } }); await refresh(); }
+    if (!(S.steam_running && S.cdp_active)) {
+      const r = await api("/steam", { method: "POST", body: { action: S.steam_running ? "restart" : "launch" } });
+      if (r.ok === false) toast(r.error || "Could not start Steam");
+      else {
+        toast("Steam is starting...");
+        for (let i = 0; i < 25; i++) { await new Promise((r) => setTimeout(r, 2000)); await refresh();
+          if (S.steam_running && S.cdp_active) break; }
+      }
+    }
+    await loadAccounts();
+    if (!ACCT_OK) toast("No usable Steam account: unblock one in step 04");
+  } finally { busy.setup = false; $("b-setup").disabled = false; }
+};
 loadAccounts();
 
-/* library */
+/* ---------- library ---------- */
+const fmtEta = (s) => !s ? "--" : s > 3600 ? Math.floor(s/3600) + "h " + Math.floor(s%3600/60) + "m" : s > 60 ? Math.floor(s/60) + "m " + (s%60) + "s" : s + "s";
+function barText(frac) {
+  const W = 40; frac = Math.max(0, Math.min(1, frac));
+  const filled = Math.floor(frac * W), rem = W - filled;
+  let s = "█".repeat(filled);
+  if (rem > 0) s += "▓"; if (rem > 1) s += "▒"; if (rem > 2) s += "░".repeat(rem - 2);
+  return s.slice(0, W) + " " + (frac * 100).toFixed(0).padStart(3, " ") + "%";
+}
+function queueState(appid) {
+  if (Q.active && Q.active.appid === appid) return { kind: "active", it: Q.active };
+  const qd = (Q.queued || []).find((i) => i.appid === appid);
+  if (qd) return { kind: "queued", it: qd };
+  return null;
+}
+async function startDownload(appid) {
+  if (!(await ensureBridge())) return;
+  STARTED[appid] = Math.floor(Date.now() / 1000);
+  const r = await api("/proxy/install", { method: "POST", body: { appid } });
+  if (r.ok === false && !queueState(appid)) toast(r.error || "Already queued or running");
+  await pollQueue();
+}
+async function removeGame(appid) {
+  if (!(await ensureBridge())) return;
+  const x = await api("/proxy/remove", { method: "POST", body: { appid } });
+  if (x.error) toast(x.error);
+  await loadLibrary(); renderCatalog();
+}
 async function loadLibrary() {
-  const box = $("lib-list");
-  if (!S.bridge_running) { pill("p-lib", "bridge offline", "warn"); box.innerHTML = ""; return; }
+  if (!S.bridge_running) { L = []; renderLibrary(); return; }
   const r = await api("/proxy/library"); if (!r.games) return;
-  pill("p-lib", r.games.length + " game" + (r.games.length === 1 ? "" : "s"), "ok");
-  box.innerHTML = "";
-  r.games.forEach((g) => {
-    const row = document.createElement("div"); row.className = "hit";
-    const img = document.createElement("img"); img.alt = "";
-    if (g.cover) img.src = g.cover; else img.style.visibility = "hidden";
-    img.onerror = () => (img.style.visibility = "hidden");
-    const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = g.name + (g.installed ? "" : " (not installed)");
-    const id = document.createElement("span"); id.className = "id"; id.textContent = g.appid;
-    const rm = document.createElement("button"); rm.className = "danger"; rm.textContent = "Remove";
-    rm.onclick = async (e) => { e.stopPropagation(); rm.disabled = true;
-      const x = await api("/proxy/remove", { method: "POST", body: { appid: g.appid } });
-      if (x.error) toast(x.error); await loadLibrary(); };
-    row.append(img, nm, id, rm); box.appendChild(row);
+  L = r.games; renderLibrary();
+}
+function renderLibrary() {
+  const box = $("lib-list"); box.innerHTML = "";
+  if (!S.bridge_running) {
+    pill("p-lib", "bridge off", "warn");
+    $("lib-note").textContent = "The bridge is off, so your library can't be read. Adding or downloading a game starts it, or use Setup.";
+    return;
+  }
+  $("lib-note").textContent = L.length ? "" : "No games yet. Open the Available tab and add one.";
+  pill("p-lib", L.length + " game" + (L.length === 1 ? "" : "s"), L.length ? "ok" : "");
+  L.forEach((g) => {
+    const row = el("div", "game"); row.dataset.id = g.appid;
+    const gi = el("div", "gi");
+    const gn = el("div", "gn", g.name); gn.append(el("span", "id", g.appid));
+    const gs = el("div", "gs"); gs.id = "gs-" + g.appid;
+    const gb = el("div", "gbar hidden"); gb.id = "gb-" + g.appid;
+    gb.append(el("div", "asciibar"), el("div", "stats"));
+    gi.append(gn, gs, gb);
+    const ga = el("div", "ga"); ga.id = "ga-" + g.appid;
+    row.append(thumb(cover(g.appid)), gi, ga);
+    box.appendChild(row);
+    paintGame(g);
   });
+}
+/* update one library row's status, progress and buttons from the queue */
+function paintGame(g) {
+  const gs = $("gs-" + g.appid), gb = $("gb-" + g.appid), ga = $("ga-" + g.appid);
+  if (!gs) return;
+  if (RETRY[g.appid]) { gs.className = "gs warn"; gs.textContent = RETRY[g.appid]; gb.classList.add("hidden"); ga.innerHTML = ""; return; }
+  const q = queueState(g.appid);
+  const hist = (Q.history || []).find && (Q.history || []).find((h) => h.appid === g.appid);
+  ga.innerHTML = "";
+  if (q && q.kind === "active") {
+    const it = q.it;
+    const frac = Math.max(0, Math.min(1, it.fraction || (it.total_bytes ? it.bytes / it.total_bytes : 0)));
+    gs.className = "gs warn"; gs.textContent = it.status || "downloading";
+    gb.classList.remove("hidden");
+    gb.firstChild.textContent = barText(frac);
+    gb.lastChild.innerHTML = "";
+    [[(frac * 100).toFixed(1) + "%", "done"], [Math.round(it.mb || 0).toLocaleString() + "/" + Math.round(it.total_mb || 0).toLocaleString(), "MB"],
+     [(it.speed_mbps || 0).toFixed(1), "MB/s"], [fmtEta(it.eta_sec), "ETA"]].forEach(([v, l]) => {
+      const sp = el("span"); sp.append(el("b", null, v), document.createTextNode(" " + l)); gb.lastChild.append(sp); });
+    const c = el("button", "danger", "Cancel"); c.onclick = async () => { await api("/proxy/cancel", { method: "POST", body: { appid: g.appid } }); pollQueue(); };
+    ga.append(c);
+  } else if (q && q.kind === "queued") {
+    gs.className = "gs warn"; gs.textContent = "queued"; gb.classList.add("hidden");
+    const c = el("button", "danger", "Cancel"); c.onclick = async () => { await api("/proxy/cancel", { method: "POST", body: { appid: g.appid } }); pollQueue(); };
+    ga.append(c);
+  } else {
+    gb.classList.add("hidden");
+    const failed = hist && hist.status && /error|fail|cancel/i.test(hist.status);
+    if (g.installed) { gs.className = "gs ok"; gs.textContent = "installed"; }
+    else if (failed) { gs.className = "gs bad"; gs.textContent = (hist.error || hist.status || "download failed"); }
+    else { gs.className = "gs"; gs.textContent = "not installed"; }
+    if (!g.installed) { const d = el("button", null, failed ? "Retry" : "Download"); d.onclick = () => startDownload(g.appid); ga.append(d); }
+    const rm = el("button", "danger", "Remove"); rm.onclick = () => removeGame(g.appid); ga.append(rm);
+  }
 }
 $("b-lib").onclick = loadLibrary;
 
+/* When Steam has not loaded a game yet the download fails with "no Windows depot with key":
+   restart Steam so it picks the game up, then retry the download once. */
+const RETRY = {}, TRIED = new Set(), STARTED = {};   // STARTED: appid -> unix secs when this page began its download
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function autoRetry(appid) {
+  TRIED.add(appid);
+  const say = (t) => { RETRY[appid] = t; L.forEach(paintGame); };
+  try {
+    say("Steam hasn't loaded this game yet. Restarting Steam...");
+    const r = await api("/steam", { method: "POST", body: { action: S.steam_running ? "restart" : "launch" } });
+    if (r.ok === false) { toast(r.error || "Could not restart Steam"); return; }
+    for (let i = 0; i < 30; i++) { await sleep(2000); await refresh(); if (S.steam_running && S.cdp_active) break; }
+    say("Steam is back. Giving it a moment to load the game...");
+    await sleep(15000);
+    say("Retrying the download...");
+    if (!(await ensureBridge())) return;
+    STARTED[appid] = Math.floor(Date.now() / 1000);
+    await api("/proxy/install", { method: "POST", body: { appid } });
+  } finally {
+    delete RETRY[appid];
+    await pollQueue(); L.forEach(paintGame);
+  }
+}
+
+let lastActive = null;
+async function pollQueue() {
+  if (!S.bridge_running) return;
+  const q = await api("/proxy/queue"); if (q.error && !q.active && !q.history) return;
+  Q = q;
+  const seen = new Set();   // history is newest first: only the latest result per game counts
+  (q.history || []).forEach((h) => {
+    if (seen.has(h.appid)) return; seen.add(h.appid);
+    const mine = STARTED[h.appid] && h.completed_at >= STARTED[h.appid] - 2;   // failed after a download started here, not an old entry
+    if (mine && h.error && /no Windows depot/i.test(h.error) && !queueState(h.appid) && !TRIED.has(h.appid) && !RETRY[h.appid]) autoRetry(h.appid);
+  });
+  const act = q.active ? q.active.appid : null;
+  const finished = lastActive !== null && lastActive !== act && !queueState(lastActive);
+  lastActive = act;
+  if (finished) { await loadLibrary(); return; }
+  L.forEach(paintGame);
+}
+
+/* ---------- available (Sushi catalog) ---------- */
+async function loadCatalog() {
+  const r = await api("/catalog"); if (!r.ok) return;
+  CAT = r; renderCatalog();
+}
+function ago(ts) {
+  if (!ts) return "never";
+  const m = Math.round((Date.now() / 1000 - ts) / 60);
+  return m < 2 ? "just now" : m < 120 ? m + " min ago" : Math.round(m / 60) + " h ago";
+}
+async function loadCharts() {
+  const r = await api("/charts"); if (!r.ok) return;
+  CH = r; if ($("sort").value !== "name") renderCatalog();
+}
+function filtered() {
+  const q = $("q").value.trim().toLowerCase();
+  let list = !q ? CAT.games : CAT.games.filter(([id, name]) => String(id).includes(q) || name.toLowerCase().includes(q));
+  const key = $("sort").value;
+  rankOf = null;
+  if (key !== "name") {
+    const chart = (CH.lists && CH.lists[key]) || [];
+    rankOf = new Map(chart.map((id, i) => [id, i + 1]));
+    // games on the chart first, in rank order; everything else after, A-Z
+    const ranked = list.filter(([id]) => rankOf.has(id)).sort((a, b) => rankOf.get(a[0]) - rankOf.get(b[0]));
+    const rest = list.filter(([id]) => !rankOf.has(id));
+    list = ranked.concat(rest);
+  }
+  return list;
+}
+function renderCatalog() {
+  const box = $("cat-list"); box.innerHTML = "";
+  const all = CAT.games || [];
+  if (CAT.loading && !all.length) { pill("p-cat", "loading", "warn"); $("cat-info").textContent = "Building the game list from the Sushi repo (first time only, a minute or so)..."; $("b-more").classList.add("hidden"); return; }
+  if (!all.length) { pill("p-cat", "empty", "bad"); $("cat-info").textContent = CAT.error ? "Could not load the list: " + CAT.error : "No games loaded yet."; $("b-more").classList.add("hidden"); return; }
+  const list = filtered();
+  pill("p-cat", all.length.toLocaleString() + " games", "ok");
+  const key = $("sort").value;
+  let chartNote = "";
+  if (key !== "name") {
+    const total = ((CH.lists && CH.lists[key]) || []).length;
+    const avail = rankOf ? list.filter(([id]) => rankOf.has(id)).length : 0;
+    chartNote = !total ? (CH.loading ? SORT_NAMES[key] + " is loading... " : SORT_NAMES[key] + " is not available right now. ")
+      : SORT_NAMES[key] + ": " + avail + " of the top " + total.toLocaleString() + " are available here, shown first. ";
+  }
+  $("cat-info").textContent = chartNote + (list.length === all.length ? "" : list.length.toLocaleString() + " match, ") + "list updated " + ago(CAT.updated) + (CAT.loading ? " (refreshing...)" : "");
+  const inLib = libIds();
+  list.slice(0, shown).forEach(([id, name]) => {
+    const row = el("div", "game");
+    const gi = el("div", "gi"); const gn = el("div", "gn");
+    if (rankOf && rankOf.has(id)) gn.append(el("span", "rk", "#" + rankOf.get(id)));
+    gn.append(document.createTextNode(name), el("span", "id", id)); gi.append(gn);
+    const ga = el("div", "ga");
+    const have = inLib.has(id);
+    const b = el("button", have ? "secondary" : null, have ? "In library" : "Add");
+    b.disabled = have;
+    b.onclick = async () => {
+      b.disabled = true; b.textContent = "Adding...";
+      if (!(await ensureBridge())) { b.disabled = false; b.textContent = "Add"; return; }
+      const r = await api("/proxy/add", { method: "POST", body: { appid: id, name } });
+      if (r.ok) { toast(r.message || "Added.", 3500); await loadLibrary(); renderCatalog(); }
+      else { b.disabled = false; b.textContent = "Add"; toast(r.error || "Add failed.", 6000); }
+    };
+    ga.append(b);
+    row.append(thumb(cover(id)), gi, ga);
+    box.appendChild(row);
+  });
+  const left = list.length - shown;
+  $("b-more").classList.toggle("hidden", left <= 0);
+  $("b-more").textContent = "Show more (" + Math.max(left, 0).toLocaleString() + " left)";
+}
+let filterTimer = null;
+$("q").addEventListener("input", () => { clearTimeout(filterTimer); filterTimer = setTimeout(() => { shown = 150; renderCatalog(); }, 200); });
+$("b-more").onclick = () => { shown += 150; renderCatalog(); };
+$("sort").onchange = () => { shown = 150; if ($("sort").value !== "name") loadCharts(); renderCatalog(); };
+$("b-cat").onclick = async () => {
+  await api("/catalog-refresh", { method: "POST" }); await api("/charts-refresh", { method: "POST" });
+  CAT.loading = true; CH.loading = true; renderCatalog();
+};
+
 async function loop() {
-  await refresh(); await pollQueue(); if (S.bridge_running !== loop.br) { loop.br = S.bridge_running; loadLibrary(); }
+  await refresh(); await pollQueue();
+  if (S.bridge_running !== loop.br) { loop.br = S.bridge_running; loadLibrary(); }
+  if (CAT.loading) await loadCatalog();
+  if (CH.loading) await loadCharts();
   setTimeout(loop, 1500);
 }
-setBar(0);
 window.addEventListener("pagehide", () => { if (TOKEN) try { fetch("/api/closing", { method: "POST", keepalive: true, headers: { "x-gui-token": TOKEN } }); } catch (_) {} });
-if (TOKEN) loop();
+if (TOKEN) { loadCatalog(); loadCharts(); loop(); }
 </script>
 </body>
 </html>

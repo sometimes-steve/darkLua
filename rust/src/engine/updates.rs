@@ -131,7 +131,7 @@ fn manifest_present(store_dir: &Path, depotcache_dir: &Path, dep: u32, gid: &str
 /// Checks if a game update or new DLCs are available for `appid`.
 pub async fn check_updates(
     client: &reqwest::Client,
-    db: &Mutex<Database>,
+    _db: &Mutex<Database>,
     paths: &DarkLuaPaths,
     appid: u32,
 ) -> Value {
@@ -169,30 +169,11 @@ pub async fn check_updates(
     }
 
     if has_game_update && !manifest_ready && !missing_gids.is_empty() {
-        let (keys, pref) = {
-            let guard = db.lock();
-            (
-                guard.resolve_source_keys(paths),
-                guard
-                    .get_setting_str("preferred_source")
-                    .ok()
-                    .flatten()
-                    .unwrap_or_else(|| "auto".into()),
-            )
-        };
-        let req_depots = install::required_depots(paths, appid);
         if let Ok(fetched) = sources::fetch_game(
             client,
             appid,
-            Some(&pref),
-            &keys,
             true,
             Some(&missing_gids),
-            if req_depots.is_empty() {
-                None
-            } else {
-                Some(&req_depots)
-            },
         )
         .await
         {
@@ -238,18 +219,10 @@ pub async fn apply_update(
     appid: u32,
     workers: usize,
 ) -> Value {
-    let (keys, pref, auto_up) = {
-        let guard = db.lock();
-        (
-            guard.resolve_source_keys(paths),
-            guard
-                .get_setting_str("preferred_source")
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| "auto".into()),
-            guard.get_setting_bool("auto_update_apps", true).unwrap_or(true),
-        )
-    };
+    let auto_up = db
+        .lock()
+        .get_setting_bool("auto_update_apps", true)
+        .unwrap_or(true);
 
     let ai_reader = appinfo::open_cached(paths.appinfo_path()).ok();
     let app_depots = ai_reader
@@ -288,22 +261,14 @@ pub async fn apply_update(
             .collect()
     };
 
-    let req_depots = install::required_depots(paths, appid);
     let fetched = sources::fetch_game(
         client,
         appid,
-        Some(&pref),
-        &keys,
         true,
         if target_gids.is_empty() {
             None
         } else {
             Some(&target_gids)
-        },
-        if req_depots.is_empty() {
-            None
-        } else {
-            Some(&req_depots)
         },
     )
     .await
@@ -500,31 +465,12 @@ async fn sync_uninstalled_game(
         return;
     }
 
-    let (keys, pref) = {
-        let guard = db.lock();
-        (
-            guard.resolve_source_keys(paths),
-            guard
-                .get_setting_str("preferred_source")
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| "auto".into()),
-        )
-    };
 
-    let req_depots = install::required_depots(paths, appid);
     if let Ok(fetched) = sources::fetch_game(
         client,
         appid,
-        Some(&pref),
-        &keys,
         true,
         Some(&missing_gids),
-        if req_depots.is_empty() {
-            None
-        } else {
-            Some(&req_depots)
-        },
     )
     .await
     {

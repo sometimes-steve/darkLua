@@ -188,7 +188,7 @@ async fn bridge_auth_cors_and_settings_integration() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 
-    // 5. Authenticated POST /settings updates hubcap_key & morrenus_key independently
+    // 5. Authenticated POST /settings updates settings
     let resp = app
         .clone()
         .oneshot(
@@ -198,7 +198,7 @@ async fn bridge_auth_cors_and_settings_integration() {
                 .header("content-type", "application/json")
                 .header("x-darklua-token", token.as_str())
                 .body(Body::from(
-                    r#"{"hubcap_key":"smm_test_key_99","morrenus_key":"morrenus_key_42","theme":"cyberpunk"}"#,
+                    r#"{"theme":"cyberpunk"}"#,
                 ))
                 .unwrap(),
         )
@@ -209,12 +209,9 @@ async fn bridge_auth_cors_and_settings_integration() {
         .await
         .unwrap();
     let val: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(val["settings"]["hubcap_key"], "smm_test_key_99");
-    assert_eq!(val["settings"]["morrenus_key"], "morrenus_key_42");
     assert_eq!(val["settings"]["theme"], "cyberpunk");
-    assert!(paths.config_json_path().is_file());
 
-    // 5b. GET /api-list exposes both Hubcap and Morrenus as separate sources
+    // 5b. GET /api-list exposes only Sushi
     let resp_api = app
         .clone()
         .oneshot(
@@ -237,9 +234,7 @@ async fn bridge_auth_cors_and_settings_integration() {
         .iter()
         .filter_map(|s| s["id"].as_str())
         .collect();
-    assert!(ids.contains(&"auto"));
-    assert!(ids.contains(&"hubcap"));
-    assert!(ids.contains(&"morrenus"));
+    assert_eq!(ids, vec!["sushi"]);
 
     // 6. CORS preflight accepts Steam Store origin and rejects evil origin
     let resp_ok = app

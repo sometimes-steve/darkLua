@@ -118,44 +118,7 @@ pub async fn status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
 pub async fn get_settings(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let res = state.db.lock().get_all_settings();
     match res {
-        Ok(mut s) => {
-            let keys = state.db.lock().resolve_source_keys(&state.paths);
-            if let Some(obj) = s.as_object_mut() {
-                if obj
-                    .get("hubcap_key")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .is_empty()
-                {
-                    if let Some(k) = keys.hubcap_key {
-                        obj.insert("hubcap_key".into(), Value::String(k));
-                    }
-                }
-                if obj
-                    .get("morrenus_key")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .is_empty()
-                {
-                    if let Some(k) = keys.morrenus_key {
-                        obj.insert("morrenus_key".into(), Value::String(k));
-                    }
-                }
-                if obj
-                    .get("morrenus_base_url")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .is_empty()
-                {
-                    obj.insert(
-                        "morrenus_base_url".into(),
-                        Value::String(
-                            keys.morrenus_base_url
-                                .unwrap_or_else(|| sources::MORRENUS_DEFAULT_BASE.into()),
-                        ),
-                    );
-                }
-            }
+        Ok(s) => {
             Json(s).into_response()
         }
         Err(e) => (
@@ -174,31 +137,7 @@ pub async fn update_settings(
     {
         let db = state.db.lock();
         for (k, v) in &payload {
-            if k == "hubcap_key" {
-                if let Some(s) = v.as_str() {
-                    if s.trim().is_empty() {
-                        let _ = db.clear_hubcap_key(&state.paths);
-                    } else {
-                        let _ = db.save_hubcap_key(&state.paths, s);
-                    }
-                }
-            } else if k == "morrenus_key" {
-                if let Some(s) = v.as_str() {
-                    if s.trim().is_empty() {
-                        let _ = db.clear_morrenus_key(&state.paths);
-                    } else {
-                        let _ = db.save_morrenus_key(&state.paths, s);
-                    }
-                }
-            } else if k == "morrenus_base_url" {
-                if let Some(s) = v.as_str() {
-                    let clean =
-                        sources::normalize_api_base(Some(s), sources::MORRENUS_DEFAULT_BASE);
-                    let _ = db.set_setting_value(k, &Value::String(clean));
-                }
-            } else {
-                let _ = db.set_setting_value(k, v);
-            }
+            let _ = db.set_setting_value(k, v);
         }
     }
 
@@ -591,18 +530,10 @@ pub async fn api_list() -> impl IntoResponse {
         "ok": true,
         "success": true,
         "sources": [
-            { "id": "auto", "name": "Auto Smart (newest version: Sushi + Ryuu + Hubcap + Morrenus)", "requires_key": false },
-            { "id": "sushi", "name": "Sushi (GitHub Raw - Free / Windows)", "requires_key": false },
-            { "id": "ryuu", "name": "Ryuu (Public Database - Free)", "requires_key": false },
-            { "id": "hubcap", "name": "Hubcap (hubcapmanifest.com - Hubcap key)", "requires_key": true },
-            { "id": "morrenus", "name": "Morrenus (manifest.morrenus.xyz - Morrenus key)", "requires_key": true }
+            { "id": "sushi", "name": "Sushi (GitHub Raw - Free / Windows)", "requires_key": false }
         ],
         "apis": [
-            { "name": "auto", "display_name": "Auto Smart (newest version - Recommended)", "needs_key": false },
-            { "name": "sushi", "display_name": "Sushi (GitHub / Free)", "needs_key": false },
-            { "name": "ryuu", "display_name": "Ryuu (Manifest DB / Free)", "needs_key": false },
-            { "name": "hubcap", "display_name": "Hubcap (Requires Hubcap API key)", "needs_key": true },
-            { "name": "morrenus", "display_name": "Morrenus (Requires Morrenus API key)", "needs_key": true }
+            { "name": "sushi", "display_name": "Sushi (GitHub / Free)", "needs_key": false }
         ]
     }))
 }
@@ -612,8 +543,7 @@ pub async fn check_sources(
     State(state): State<Arc<AppState>>,
     AxumPath(appid): AxumPath<u32>,
 ) -> impl IntoResponse {
-    let keys = state.db.lock().resolve_source_keys(&state.paths);
-    let statuses = sources::check_sources(&state.http_client, appid, &keys).await;
+    let statuses = sources::check_sources(&state.http_client, appid).await;
     Json(json!({
         "ok": true,
         "success": true,
@@ -640,18 +570,11 @@ pub async fn add_game(
             .await;
     let target_id = parent_id.unwrap_or(aid);
 
-    let (keys, preferred_source, auto_update) = {
-        let db = state.db.lock();
-        let keys = db.resolve_source_keys(&state.paths);
-        let src = payload.source.or_else(|| {
-            db.get_setting_str("preferred_source")
-                .ok()
-                .flatten()
-                .or_else(|| db.get_setting_str("manifest_source").ok().flatten())
-        });
-        let au = db.get_setting_bool("auto_update_apps", true).unwrap_or(true);
-        (keys, src, au)
-    };
+    let auto_update = state
+        .db
+        .lock()
+        .get_setting_bool("auto_update_apps", true)
+        .unwrap_or(true);
 
     let target_gids: std::collections::HashMap<u32, String> =
         appinfo::open_cached(state.paths.appinfo_path())
@@ -662,22 +585,14 @@ pub async fn add_game(
             .filter_map(|d| d.gid.filter(|g| !g.is_empty()).map(|g| (d.id, g)))
             .collect();
 
-    let req_depots = install::required_depots(&state.paths, target_id);
     match sources::fetch_game(
         &state.http_client,
         target_id,
-        preferred_source.as_deref(),
-        &keys,
         auto_update,
         if target_gids.is_empty() {
             None
         } else {
             Some(&target_gids)
-        },
-        if req_depots.is_empty() {
-            None
-        } else {
-            Some(&req_depots)
         },
     )
     .await

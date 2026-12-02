@@ -3,6 +3,8 @@ pub mod agent;
 pub mod appinfo;
 pub mod bkv;
 pub mod catalog;
+pub mod catalog_list;
+pub mod charts;
 pub mod cipher;
 pub mod collections;
 pub mod decompress;

@@ -1,10 +1,7 @@
-//! Multi-database manifest sources provider (Sushi, Ryuu, Hubcap, Morrenus, GitHub manifest mirror).
+//! Sushi manifest source (public GitHub repo of `<appid>.zip` files) plus a GitHub manifest mirror.
 //!
 //! Hardened against ZIP bombs, path traversal, symlinks, malformed manifests,
-//! and mismatched Lua appids. Evaluates configured sources concurrently in smart
-//! `"auto"` mode, ranking candidates by key coverage, live `appinfo.vdf`
-//! target GID matches, manifest `creation_time` freshness, and depot completeness,
-//! then merges keys and freshest manifests cleanly.
+//! and mismatched Lua appids.
 
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
@@ -16,17 +13,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::lua::{merge_lua, parse_lua};
 use crate::engine::manifest::{parse_manifest_bytes, valid_manifest_name};
-use crate::storage::db::SourceKeys;
 
 pub const SUSHI_PRIMARY: &str =
     "https://raw.githubusercontent.com/sushi-dev55/sushitools-games-repo/main";
-pub const SUSHI_ALT: &str =
-    "https://raw.githubusercontent.com/sushi-dev55-alt/sushitools-games-repo-alt/refs/heads/main";
 pub const GITHUB_MANIFEST_MIRROR: &str =
     "https://raw.githubusercontent.com/qwe213312/k25FCdfEOoEJ42S6/main";
-pub const RYUU_BASE: &str = "http://167.235.229.108";
-pub const HUBCAP_BASE: &str = "https://hubcapmanifest.com";
-pub const MORRENUS_DEFAULT_BASE: &str = "https://manifest.morrenus.xyz";
 
 pub const MAX_ZIP_BYTES: usize = 256 * 1024 * 1024;
 pub const MAX_ENTRIES: usize = 10_000;
@@ -39,8 +30,6 @@ pub struct SourceStatus {
     pub name: String,
     pub display_name: String,
     pub available: bool,
-    pub needs_key: bool,
-    pub configured: bool,
     pub description: String,
 }
 
@@ -75,8 +64,6 @@ pub enum SourceError {
     Io(#[from] std::io::Error),
     #[error("no database available for this appid: {0}")]
     NotFound(u32),
-    #[error("API key required for source {0}")]
-    ApiKeyRequired(&'static str),
     #[error("remote payload exceeds the safety limit ({0} bytes)")]
     PayloadTooLarge(usize),
     #[error("error during safe extraction: {0}")]
@@ -91,46 +78,19 @@ fn re_manifest_pin() -> &'static Regex {
     })
 }
 
-/// Validates and normalizes an optional custom API base URL (`https://` or `http://`,
-/// no credentials or control characters). Falls back to `default` if empty or invalid.
-pub fn normalize_api_base(custom: Option<&str>, default: &str) -> String {
-    let Some(raw) = custom.map(str::trim).filter(|s| !s.is_empty()) else {
-        return default.trim_end_matches('/').to_string();
-    };
-    let lower = raw.to_ascii_lowercase();
-    if !(lower.starts_with("https://") || lower.starts_with("http://")) {
-        return default.trim_end_matches('/').to_string();
-    }
-    if raw.contains('@')
-        || raw.contains('?')
-        || raw.contains('#')
-        || raw.chars().any(|c| c.is_whitespace() || c.is_control())
-    {
-        return default.trim_end_matches('/').to_string();
-    }
-    raw.trim_end_matches('/').to_string()
-}
-
 async fn download_bounded(
     client: &reqwest::Client,
     url: &str,
     user_agent: &str,
-    api_key: Option<&str>,
     timeout: Duration,
     max_bytes: usize,
 ) -> Result<Vec<u8>, SourceError> {
-    let mut req = client
+    let mut res = client
         .get(url)
         .header("User-Agent", user_agent)
-        .timeout(timeout);
-
-    if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
-        req = req
-            .header("Authorization", format!("Bearer {key}"))
-            .header("X-API-Key", key);
-    }
-
-    let mut res = req.send().await?;
+        .timeout(timeout)
+        .send()
+        .await?;
 
     if !res.status().is_success() {
         return Err(SourceError::Extraction(format!("HTTP {}", res.status())));
@@ -154,315 +114,61 @@ async fn download_bounded(
     Ok(buf)
 }
 
-async fn check_manifest_api_status(
-    client: &reqwest::Client,
-    base_url: &str,
-    appid: u32,
-    api_key: Option<&str>,
-) -> bool {
-    let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) else {
-        return false;
-    };
-    let status_url = format!("{base_url}/api/v1/status/{appid}");
-    let Ok(res) = client
-        .get(&status_url)
+/// Checks whether the Sushi repo has a zip for `appid`.
+pub async fn check_sources(client: &reqwest::Client, appid: u32) -> Vec<SourceStatus> {
+    let url = format!("{SUSHI_PRIMARY}/{appid}.zip");
+    let available = client
+        .head(&url)
         .header("User-Agent", "darkLua/1.0")
-        .header("Authorization", format!("Bearer {key}"))
-        .header("X-API-Key", key)
-        .timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(8))
         .send()
         .await
-    else {
-        return false;
-    };
-    if !res.status().is_success() {
-        return false;
-    }
-    let Ok(bytes) = res.bytes().await else {
-        return true;
-    };
-    if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) {
-        if let Some(avail) = v.get("available").and_then(|x| x.as_bool()) {
-            return avail;
-        }
-        if let Some(found) = v.get("found").and_then(|x| x.as_bool()) {
-            return found;
-        }
-        if let Some(status) = v.get("status").and_then(|x| x.as_str()) {
-            return !matches!(
-                status.to_ascii_lowercase().as_str(),
-                "missing" | "not_found" | "unavailable" | "error"
-            );
-        }
-    }
-    true
+        .map(|r| r.status().is_success())
+        .unwrap_or(false);
+    vec![SourceStatus {
+        name: "sushi".to_string(),
+        display_name: "Sushi".to_string(),
+        available,
+        description: "Free GitHub database (mostly Windows manifests, no key required)".to_string(),
+    }]
 }
 
-/// Checks availability of game manifests across Sushi, Ryuu, Hubcap, and Morrenus concurrently.
-pub async fn check_sources(
-    client: &reqwest::Client,
-    appid: u32,
-    keys: &SourceKeys,
-) -> Vec<SourceStatus> {
-    let sushi_fut = async {
-        let primary = format!("{SUSHI_PRIMARY}/{appid}.zip");
-        if let Ok(res) = client
-            .head(&primary)
-            .timeout(Duration::from_secs(5))
-            .send()
-            .await
-        {
-            if res.status().is_success() {
-                return true;
-            }
-        }
-        let alt = format!("{SUSHI_ALT}/{appid}.zip");
-        client
-            .head(&alt)
-            .timeout(Duration::from_secs(5))
-            .send()
-            .await
-            .map(|r| r.status().is_success())
-            .unwrap_or(false)
-    };
-
-    let ryuu_fut = check_ryuu(client, appid);
-
-    let hubcap_key = keys
-        .hubcap_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|k| !k.is_empty());
-    let morrenus_key = keys
-        .morrenus_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|k| !k.is_empty());
-    let morrenus_base =
-        normalize_api_base(keys.morrenus_base_url.as_deref(), MORRENUS_DEFAULT_BASE);
-
-    let hubcap_fut = check_manifest_api_status(client, HUBCAP_BASE, appid, hubcap_key);
-    let morrenus_fut = check_manifest_api_status(client, &morrenus_base, appid, morrenus_key);
-
-    let (sushi_available, ryuu_available, hubcap_available, morrenus_available) =
-        tokio::join!(sushi_fut, ryuu_fut, hubcap_fut, morrenus_fut);
-
-    vec![
-        SourceStatus {
-            name: "sushi".to_string(),
-            display_name: "Sushi".to_string(),
-            available: sushi_available,
-            needs_key: false,
-            configured: true,
-            description:
-                "Free GitHub database (mostly Windows manifests, no key required)"
-                    .to_string(),
-        },
-        SourceStatus {
-            name: "ryuu".to_string(),
-            display_name: "Ryuu".to_string(),
-            available: ryuu_available,
-            needs_key: false,
-            configured: true,
-            description: "Public manifest database (no key required)".to_string(),
-        },
-        SourceStatus {
-            name: "hubcap".to_string(),
-            display_name: "Hubcap".to_string(),
-            available: hubcap_available,
-            needs_key: true,
-            configured: hubcap_key.is_some(),
-            description: "HubcapManifest database (hubcapmanifest.com - requires Hubcap key)"
-                .to_string(),
-        },
-        SourceStatus {
-            name: "morrenus".to_string(),
-            display_name: "Morrenus".to_string(),
-            available: morrenus_available,
-            needs_key: true,
-            configured: morrenus_key.is_some(),
-            description: format!("Database Morrenus ({morrenus_base} - requires Morrenus key)"),
-        },
-    ]
-}
-
-/// Checks if `appid` is genuinely downloadable on Ryuu (not just Luie).
-pub async fn check_ryuu(client: &reqwest::Client, appid: u32) -> bool {
-    let url = format!("{RYUU_BASE}/check_apis?appid={appid}");
-    let Ok(bytes) = download_bounded(
-        client,
-        &url,
-        "secretgoonpoon",
-        None,
-        Duration::from_secs(5),
-        1024 * 1024,
-    )
-    .await
-    else {
-        return false;
-    };
-    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-        return false;
-    };
-    v.get("Ryuu").and_then(|x| x.as_str()) == Some("available")
-}
-
-/// Downloads a single `<depot_id>_<manifest_id>.manifest` from the free GitHub mirror,
-/// Hubcap, or Morrenus.
+/// Downloads a single `<depot_id>_<manifest_id>.manifest` from the free GitHub mirror.
 pub async fn fetch_depot_manifest(
     client: &reqwest::Client,
     depot_id: u32,
     manifest_id: &str,
-    keys: &SourceKeys,
 ) -> Option<Vec<u8>> {
     let gid = manifest_id.trim();
     if gid.is_empty() || !gid.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-
-    let mut targets: Vec<(String, Option<&str>)> = vec![(
-        format!("{GITHUB_MANIFEST_MIRROR}/{depot_id}_{gid}.manifest"),
-        None,
-    )];
-
-    if let Some(key) = keys
-        .hubcap_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|k| !k.is_empty())
-    {
-        targets.push((
-            format!("{HUBCAP_BASE}/api/v1/generate/manifest?depot_id={depot_id}&manifest_id={gid}"),
-            Some(key),
-        ));
-    }
-
-    if let Some(key) = keys
-        .morrenus_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|k| !k.is_empty())
-    {
-        let base = normalize_api_base(keys.morrenus_base_url.as_deref(), MORRENUS_DEFAULT_BASE);
-        targets.push((
-            format!("{base}/api/v1/generate/manifest?depot_id={depot_id}&manifest_id={gid}"),
-            Some(key),
-        ));
-    }
-
-    for (url, key) in targets {
-        if let Ok(blob) = download_bounded(
-            client,
-            &url,
-            "darkLua/1.0",
-            key,
-            Duration::from_secs(12),
-            MAX_MANIFEST_BYTES,
-        )
-        .await
-        {
-            if let Ok(parsed) = parse_manifest_bytes(&blob) {
-                if parsed.gid.to_string() == gid {
-                    return Some(blob);
-                }
-            }
-        }
-    }
-    None
-}
-
-async fn fetch_from_sushi_candidates(client: &reqwest::Client, appid: u32) -> Vec<ExtractedGame> {
-    let primary_url = format!("{SUSHI_PRIMARY}/{appid}.zip");
-    let alt_url = format!("{SUSHI_ALT}/{appid}.zip");
-
-    let primary_fut = async {
-        let bytes = download_bounded(
-            client,
-            &primary_url,
-            "darkLua/1.0",
-            None,
-            Duration::from_secs(15),
-            MAX_ZIP_BYTES,
-        )
-        .await
-        .ok()?;
-        extract_zip_payload(appid, &bytes, "Sushi").ok()
-    };
-
-    let alt_fut = async {
-        let bytes = download_bounded(
-            client,
-            &alt_url,
-            "darkLua/1.0",
-            None,
-            Duration::from_secs(15),
-            MAX_ZIP_BYTES,
-        )
-        .await
-        .ok()?;
-        extract_zip_payload(appid, &bytes, "Sushi-Alt").ok()
-    };
-
-    let (p, a) = tokio::join!(primary_fut, alt_fut);
-    let mut out = Vec::new();
-    if let Some(g) = p {
-        out.push(g);
-    }
-    if let Some(g) = a {
-        out.push(g);
-    }
-    out
-}
-
-async fn fetch_from_ryuu(
-    client: &reqwest::Client,
-    appid: u32,
-) -> Result<ExtractedGame, SourceError> {
-    let url = format!("{RYUU_BASE}/{appid}");
-    let bytes = download_bounded(
+    let url = format!("{GITHUB_MANIFEST_MIRROR}/{depot_id}_{gid}.manifest");
+    let blob = download_bounded(
         client,
         &url,
-        "secretgoonpoon",
-        None,
-        Duration::from_secs(20),
-        MAX_ZIP_BYTES,
+        "darkLua/1.0",
+        Duration::from_secs(12),
+        MAX_MANIFEST_BYTES,
     )
-    .await?;
-    extract_zip_payload(appid, &bytes, "Ryuu")
+    .await
+    .ok()?;
+    let parsed = parse_manifest_bytes(&blob).ok()?;
+    (parsed.gid.to_string() == gid).then_some(blob)
 }
 
-async fn fetch_from_manifest_api(
-    client: &reqwest::Client,
-    base_url: &str,
-    appid: u32,
-    key: &str,
-    label: &str,
-) -> Result<ExtractedGame, SourceError> {
-    let url = format!("{base_url}/api/v1/manifest/{appid}");
+async fn fetch_from_sushi(client: &reqwest::Client, appid: u32) -> Option<ExtractedGame> {
+    let url = format!("{SUSHI_PRIMARY}/{appid}.zip");
     let bytes = download_bounded(
         client,
         &url,
         "darkLua/1.0",
-        Some(key),
-        Duration::from_secs(25),
+        Duration::from_secs(15),
         MAX_ZIP_BYTES,
     )
-    .await?;
-    extract_zip_payload(appid, &bytes, label)
-}
-
-fn missing_required_keys(lua_text: &str, required_depots: Option<&[u32]>) -> Vec<u32> {
-    let Some(req) = required_depots else {
-        return Vec::new();
-    };
-    if req.is_empty() {
-        return Vec::new();
-    }
-    let parsed = parse_lua(lua_text);
-    req.iter()
-        .copied()
-        .filter(|dep| !parsed.keys.contains_key(dep))
-        .collect()
+    .await
+    .ok()?;
+    extract_zip_payload(appid, &bytes, "Sushi").ok()
 }
 
 fn missing_target_gids(
@@ -638,183 +344,21 @@ pub fn merge_ranked_candidates(
     Some(winner)
 }
 
-/// Downloads and extracts the game's lua and manifest files across configured sources.
-///
-/// - In `"auto"` mode (recommended), queries all eligible configured sources concurrently
-///   (`Sushi`, `Sushi-Alt`, `Ryuu`, `Hubcap`, `Morrenus`), parses their manifests to compare
-///   live `target_gids`, `creation_time`, and depot key coverage, and automatically picks
-///   and merges the newest and most complete build.
-/// - In explicit source mode (`"sushi"`, `"ryuu"`, `"hubcap"`, `"morrenus"`), fetches the
-///   preferred source first and only falls back to others if `required_depots` or `target_gids`
-///   are missing.
+/// Downloads and extracts the game's lua and manifest files from the Sushi repo, then fills in
+/// any live manifests still missing from the GitHub mirror.
 pub async fn fetch_game(
     client: &reqwest::Client,
     appid: u32,
-    preferred_source: Option<&str>,
-    keys: &SourceKeys,
     auto_update: bool,
     target_gids: Option<&HashMap<u32, String>>,
-    required_depots: Option<&[u32]>,
 ) -> Result<ExtractedGame, SourceError> {
-    let source = preferred_source
-        .unwrap_or("auto")
-        .trim()
-        .to_ascii_lowercase();
-    let hubcap_key = keys
-        .hubcap_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|k| !k.is_empty());
-    let morrenus_key = keys
-        .morrenus_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|k| !k.is_empty());
-    let morrenus_base =
-        normalize_api_base(keys.morrenus_base_url.as_deref(), MORRENUS_DEFAULT_BASE);
-    let has_constraints = target_gids.is_some_and(|t| !t.is_empty())
-        || required_depots.is_some_and(|r| !r.is_empty());
-
-    let mut candidates: Vec<ExtractedGame> = Vec::new();
-
-    if source == "auto" {
-        let sushi_fut = fetch_from_sushi_candidates(client, appid);
-        let ryuu_fut = async {
-            if check_ryuu(client, appid).await {
-                fetch_from_ryuu(client, appid).await.ok()
-            } else {
-                None
-            }
-        };
-        let hubcap_fut = async {
-            let k = hubcap_key?;
-            fetch_from_manifest_api(client, HUBCAP_BASE, appid, k, "Hubcap")
-                .await
-                .ok()
-        };
-        let morrenus_fut = async {
-            let k = morrenus_key?;
-            fetch_from_manifest_api(client, &morrenus_base, appid, k, "Morrenus")
-                .await
-                .ok()
-        };
-
-        let (sushi_list, ryuu_opt, hubcap_opt, morrenus_opt) =
-            tokio::join!(sushi_fut, ryuu_fut, hubcap_fut, morrenus_fut);
-        candidates.extend(sushi_list);
-        if let Some(g) = ryuu_opt {
-            candidates.push(g);
-        }
-        if let Some(g) = hubcap_opt {
-            candidates.push(g);
-        }
-        if let Some(g) = morrenus_opt {
-            candidates.push(g);
-        }
-    } else {
-        match source.as_str() {
-            "sushi" => {
-                let list = fetch_from_sushi_candidates(client, appid).await;
-                if list.is_empty() && !has_constraints {
-                    return Err(SourceError::NotFound(appid));
-                }
-                candidates.extend(list);
-            }
-            "ryuu" => match fetch_from_ryuu(client, appid).await {
-                Ok(g) => candidates.push(g),
-                Err(e) if !has_constraints => return Err(e),
-                Err(_) => {}
-            },
-            "hubcap" => {
-                let Some(k) = hubcap_key else {
-                    return Err(SourceError::ApiKeyRequired("Hubcap"));
-                };
-                match fetch_from_manifest_api(client, HUBCAP_BASE, appid, k, "Hubcap").await {
-                    Ok(g) => candidates.push(g),
-                    Err(e) if !has_constraints => return Err(e),
-                    Err(_) => {}
-                }
-            }
-            "morrenus" => {
-                let Some(k) = morrenus_key else {
-                    return Err(SourceError::ApiKeyRequired("Morrenus"));
-                };
-                match fetch_from_manifest_api(client, &morrenus_base, appid, k, "Morrenus").await {
-                    Ok(g) => candidates.push(g),
-                    Err(e) if !has_constraints => return Err(e),
-                    Err(_) => {}
-                }
-            }
-            _ => {}
-        }
-
-        // If explicit source left required keys or live target_gids missing,
-        // query remaining configured sources concurrently to fill the gap.
-        let needs_fallback = match candidates.first() {
-            None => true,
-            Some(g) => {
-                !missing_required_keys(&g.lua, required_depots).is_empty()
-                    || !missing_target_gids(&g.manifests, target_gids).is_empty()
-            }
-        };
-
-        if needs_fallback && has_constraints {
-            let sushi_fut = async {
-                if source != "sushi" {
-                    fetch_from_sushi_candidates(client, appid).await
-                } else {
-                    Vec::new()
-                }
-            };
-            let ryuu_fut = async {
-                if source != "ryuu" && check_ryuu(client, appid).await {
-                    fetch_from_ryuu(client, appid).await.ok()
-                } else {
-                    None
-                }
-            };
-            let hubcap_fut = async {
-                if source != "hubcap" {
-                    let k = hubcap_key?;
-                    fetch_from_manifest_api(client, HUBCAP_BASE, appid, k, "Hubcap")
-                        .await
-                        .ok()
-                } else {
-                    None
-                }
-            };
-            let morrenus_fut = async {
-                if source != "morrenus" {
-                    let k = morrenus_key?;
-                    fetch_from_manifest_api(client, &morrenus_base, appid, k, "Morrenus")
-                        .await
-                        .ok()
-                } else {
-                    None
-                }
-            };
-
-            let (sushi_list, ryuu_opt, hubcap_opt, morrenus_opt) =
-                tokio::join!(sushi_fut, ryuu_fut, hubcap_fut, morrenus_fut);
-            candidates.extend(sushi_list);
-            if let Some(g) = ryuu_opt {
-                candidates.push(g);
-            }
-            if let Some(g) = hubcap_opt {
-                candidates.push(g);
-            }
-            if let Some(g) = morrenus_opt {
-                candidates.push(g);
-            }
-        }
-    }
-
-    let mut extracted = merge_ranked_candidates(candidates, required_depots, target_gids)
+    let mut extracted = fetch_from_sushi(client, appid)
+        .await
         .ok_or(SourceError::NotFound(appid))?;
+    extracted.checked_sources = vec![score_candidate(&extracted, None, target_gids)];
 
-    // Attempt per-depot manifest download for any remaining missing target_gids
     for (dep, gid) in missing_target_gids(&extracted.manifests, target_gids) {
-        if let Some(blob) = fetch_depot_manifest(client, dep, &gid, keys).await {
+        if let Some(blob) = fetch_depot_manifest(client, dep, &gid).await {
             extracted
                 .manifests
                 .insert(format!("{dep}_{gid}.manifest"), blob);
@@ -1087,19 +631,4 @@ mod tests {
         assert!(merged.manifests.contains_key("401_2002.manifest"));
     }
 
-    #[test]
-    fn normalize_api_base_rejects_bad_urls() {
-        assert_eq!(
-            normalize_api_base(Some("https://mirror.example.com/"), MORRENUS_DEFAULT_BASE),
-            "https://mirror.example.com"
-        );
-        assert_eq!(
-            normalize_api_base(Some("file:///etc/passwd"), MORRENUS_DEFAULT_BASE),
-            MORRENUS_DEFAULT_BASE
-        );
-        assert_eq!(
-            normalize_api_base(Some("https://user:pass@evil.com"), MORRENUS_DEFAULT_BASE),
-            MORRENUS_DEFAULT_BASE
-        );
-    }
 }

@@ -10,7 +10,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection};
 use serde_json::{json, Map, Value};
 
-use crate::util::atomic::atomic_write;
 use crate::util::paths::DarkLuaPaths;
 
 #[derive(Debug, thiserror::Error)]
@@ -42,25 +41,10 @@ pub fn default_settings() -> Map<String, Value> {
     m.insert("background_blur".into(), json!(15.0));
     m.insert("background_dim".into(), json!(0.35));
     m.insert("low_power_pause_gif".into(), json!(true));
-    m.insert("preferred_source".into(), json!("auto"));
-    m.insert("hubcap_key".into(), json!(""));
-    m.insert("morrenus_key".into(), json!(""));
-    m.insert(
-        "morrenus_base_url".into(),
-        json!("https://manifest.morrenus.xyz"),
-    );
     m.insert("auto_restart_steam".into(), json!(true));
     m.insert("donate_keys".into(), json!(false));
     m.insert("language".into(), json!("en"));
     m
-}
-
-/// Independent credentials and optional custom base URLs for manifest providers.
-#[derive(Debug, Clone, Default)]
-pub struct SourceKeys {
-    pub hubcap_key: Option<String>,
-    pub morrenus_key: Option<String>,
-    pub morrenus_base_url: Option<String>,
 }
 
 fn unix_secs() -> i64 {
@@ -238,138 +222,6 @@ impl Database {
             merged.insert(k, parsed);
         }
         Ok(Value::Object(merged))
-    }
-
-    fn read_config_json_map(paths: &DarkLuaPaths) -> Map<String, Value> {
-        std::fs::read_to_string(paths.config_json_path())
-            .ok()
-            .and_then(|s| serde_json::from_str::<Map<String, Value>>(&s).ok())
-            .unwrap_or_default()
-    }
-
-    fn write_config_json_map(paths: &DarkLuaPaths, map: &Map<String, Value>) -> Result<(), DbError> {
-        if map.is_empty() {
-            let cfg = paths.config_json_path();
-            if cfg.exists() {
-                let _ = std::fs::remove_file(&cfg);
-            }
-            return Ok(());
-        }
-        std::fs::create_dir_all(paths.support_dir())?;
-        let payload = serde_json::to_vec(map)?;
-        atomic_write(paths.config_json_path(), &payload)?;
-        Ok(())
-    }
-
-    fn resolve_provider_key(
-        &self,
-        paths: &DarkLuaPaths,
-        env_name: &str,
-        setting_key: &str,
-    ) -> Option<(String, &'static str)> {
-        if let Ok(env_val) = std::env::var(env_name) {
-            let trimmed = env_val.trim();
-            if !trimmed.is_empty() {
-                return Some((trimmed.to_string(), "env"));
-            }
-        }
-        if let Ok(Some(db_val)) = self.get_setting_str(setting_key) {
-            let trimmed = db_val.trim();
-            if !trimmed.is_empty() {
-                return Some((trimmed.to_string(), "file"));
-            }
-        }
-        let cfg = Self::read_config_json_map(paths);
-        if let Some(k) = cfg
-            .get(setting_key)
-            .and_then(|x| x.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            return Some((k.to_string(), "file"));
-        }
-        None
-    }
-
-    /// Resolves the effective Hubcap API key with precedence:
-    /// `DARKLUA_HUBCAP_KEY` env var -> SQLite `hubcap_key` -> `config.json`.
-    pub fn resolve_hubcap_key(&self, paths: &DarkLuaPaths) -> Option<(String, &'static str)> {
-        self.resolve_provider_key(paths, "DARKLUA_HUBCAP_KEY", "hubcap_key")
-    }
-
-    /// Resolves the effective Morrenus API key with precedence:
-    /// `DARKLUA_MORRENUS_KEY` env var -> SQLite `morrenus_key` -> `config.json`.
-    pub fn resolve_morrenus_key(&self, paths: &DarkLuaPaths) -> Option<(String, &'static str)> {
-        self.resolve_provider_key(paths, "DARKLUA_MORRENUS_KEY", "morrenus_key")
-    }
-
-    /// Resolves the optional custom Morrenus base URL (`DARKLUA_MORRENUS_URL` -> SQLite -> `config.json`).
-    pub fn resolve_morrenus_base_url(&self, paths: &DarkLuaPaths) -> Option<String> {
-        self.resolve_provider_key(paths, "DARKLUA_MORRENUS_URL", "morrenus_base_url")
-            .map(|(u, _)| u)
-    }
-
-    /// Resolves all manifest source credentials at once.
-    pub fn resolve_source_keys(&self, paths: &DarkLuaPaths) -> SourceKeys {
-        SourceKeys {
-            hubcap_key: self.resolve_hubcap_key(paths).map(|(k, _)| k),
-            morrenus_key: self.resolve_morrenus_key(paths).map(|(k, _)| k),
-            morrenus_base_url: self.resolve_morrenus_base_url(paths),
-        }
-    }
-
-    /// Persists the Hubcap API key to SQLite and `config.json` (`0600` atomic)
-    /// without clobbering `morrenus_key`.
-    pub fn save_hubcap_key(&self, paths: &DarkLuaPaths, key: &str) -> Result<(), DbError> {
-        let trimmed = key.trim();
-        self.set_setting_value("hubcap_key", &Value::String(trimmed.to_string()))?;
-        let mut cfg = Self::read_config_json_map(paths);
-        if trimmed.is_empty() {
-            cfg.remove("hubcap_key");
-        } else {
-            cfg.insert("hubcap_key".into(), Value::String(trimmed.to_string()));
-        }
-        Self::write_config_json_map(paths, &cfg)
-    }
-
-    /// Clears only the Hubcap API key from SQLite and `config.json`.
-    pub fn clear_hubcap_key(&self, paths: &DarkLuaPaths) -> Result<bool, DbError> {
-        let had_db = self
-            .get_setting_str("hubcap_key")?
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false);
-        self.set_setting_value("hubcap_key", &Value::String(String::new()))?;
-        let mut cfg = Self::read_config_json_map(paths);
-        let had_file = cfg.remove("hubcap_key").is_some();
-        Self::write_config_json_map(paths, &cfg)?;
-        Ok(had_db || had_file)
-    }
-
-    /// Persists the Morrenus API key to SQLite and `config.json` (`0600` atomic)
-    /// without clobbering `hubcap_key`.
-    pub fn save_morrenus_key(&self, paths: &DarkLuaPaths, key: &str) -> Result<(), DbError> {
-        let trimmed = key.trim();
-        self.set_setting_value("morrenus_key", &Value::String(trimmed.to_string()))?;
-        let mut cfg = Self::read_config_json_map(paths);
-        if trimmed.is_empty() {
-            cfg.remove("morrenus_key");
-        } else {
-            cfg.insert("morrenus_key".into(), Value::String(trimmed.to_string()));
-        }
-        Self::write_config_json_map(paths, &cfg)
-    }
-
-    /// Clears only the Morrenus API key from SQLite and `config.json`.
-    pub fn clear_morrenus_key(&self, paths: &DarkLuaPaths) -> Result<bool, DbError> {
-        let had_db = self
-            .get_setting_str("morrenus_key")?
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false);
-        self.set_setting_value("morrenus_key", &Value::String(String::new()))?;
-        let mut cfg = Self::read_config_json_map(paths);
-        let had_file = cfg.remove("morrenus_key").is_some();
-        Self::write_config_json_map(paths, &cfg)?;
-        Ok(had_db || had_file)
     }
 
     // --- Fixes API ---
@@ -686,48 +538,14 @@ mod tests {
     #[test]
     fn db_settings_unquote_and_defaults() {
         let db = Database::open(":memory:").unwrap();
-        db.set_setting_value("hubcap_key", &json!("smm_secret_123"))
-            .unwrap();
-        assert_eq!(
-            db.get_setting_str("hubcap_key").unwrap().as_deref(),
-            Some("smm_secret_123")
-        );
+        db.set_setting_value("language", &json!("it")).unwrap();
+        assert_eq!(db.get_setting_str("language").unwrap().as_deref(), Some("it"));
         db.set_setting_value("auto_update_apps", &json!(false))
             .unwrap();
         assert!(!db.get_setting_bool("auto_update_apps", true).unwrap());
 
         let all = db.get_all_settings().unwrap();
-        assert_eq!(all["preferred_source"], "auto");
-        assert_eq!(all["hubcap_key"], "smm_secret_123");
-        assert_eq!(all["morrenus_key"], "");
-    }
-
-    #[test]
-    fn hubcap_and_morrenus_keys_persist_independently() {
-        let mut rnd = [0u8; 6];
-        let _ = getrandom::getrandom(&mut rnd);
-        let home = std::env::temp_dir().join(format!("darklua_keys_{}", hex::encode(rnd)));
-        let paths = DarkLuaPaths::from_home(&home);
-        let db = Database::open_for_paths(&paths).unwrap();
-
-        db.save_hubcap_key(&paths, "smm_hubcap_aaa").unwrap();
-        db.save_morrenus_key(&paths, "morrenus_bbb").unwrap();
-
-        let keys = db.resolve_source_keys(&paths);
-        assert_eq!(keys.hubcap_key.as_deref(), Some("smm_hubcap_aaa"));
-        assert_eq!(keys.morrenus_key.as_deref(), Some("morrenus_bbb"));
-
-        // Clearing Morrenus must preserve Hubcap
-        assert!(db.clear_morrenus_key(&paths).unwrap());
-        let keys_after = db.resolve_source_keys(&paths);
-        assert_eq!(keys_after.hubcap_key.as_deref(), Some("smm_hubcap_aaa"));
-        assert_eq!(keys_after.morrenus_key, None);
-
-        // Clearing Hubcap cleans up config.json completely
-        assert!(db.clear_hubcap_key(&paths).unwrap());
-        assert!(!paths.config_json_path().exists());
-
-        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(all["language"], "it");
     }
 
     #[test]

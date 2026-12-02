@@ -26,7 +26,7 @@ use serde::Deserialize;
 use serde_json::json;
 use subtle::ConstantTimeEq;
 
-use crate::engine::{agent, install, steamhook};
+use crate::engine::{agent, catalog_list, charts, install, steamhook};
 use crate::server::auth::get_or_create_token;
 use crate::server::cdp;
 use crate::util::paths::DarkLuaPaths;
@@ -37,7 +37,7 @@ const BRIDGE_PORT: u16 = 6767;
 
 /// Bridge endpoints the GUI may call (everything else is refused).
 const PROXY_ALLOW: &[&str] = &[
-    "health", "search", "check-sources", "add", "install", "queue", "cancel", "remove", "library", "status",
+    "health", "search", "add", "install", "queue", "cancel", "remove", "library", "status",
 ];
 
 struct GuiState {
@@ -49,6 +49,14 @@ struct GuiState {
     last_seen: AtomicI64,
     /// Set once the close sequence has started (so the idle watchdog does not race it).
     closing: std::sync::atomic::AtomicBool,
+    /// Games the Sushi repo can provide (cached on disk, refreshed in the background).
+    catalog: parking_lot::RwLock<catalog_list::CatalogList>,
+    catalog_loading: std::sync::atomic::AtomicBool,
+    catalog_error: parking_lot::Mutex<Option<String>>,
+    /// Public Steam charts used for sorting (cached on disk, refreshed in the background).
+    charts: parking_lot::RwLock<charts::Charts>,
+    charts_loading: std::sync::atomic::AtomicBool,
+    charts_error: parking_lot::Mutex<Option<String>>,
 }
 
 fn now_secs() -> i64 {
@@ -238,6 +246,73 @@ async fn api_account_block(State(st): State<Arc<GuiState>>, Json(req): Json<Bloc
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
+}
+
+/// Starts a background refresh of the Sushi game list (no-op if one is already running).
+fn start_catalog_refresh(st: Arc<GuiState>) {
+    if st.catalog_loading.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    tokio::spawn(async move {
+        let client = reqwest::Client::new();
+        match catalog_list::refresh(&client, &st.paths).await {
+            Ok(list) => {
+                *st.catalog.write() = list;
+                *st.catalog_error.lock() = None;
+            }
+            Err(e) => *st.catalog_error.lock() = Some(e),
+        }
+        st.catalog_loading.store(false, Ordering::Relaxed);
+    });
+}
+
+fn start_charts_refresh(st: Arc<GuiState>) {
+    if st.charts_loading.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    tokio::spawn(async move {
+        let client = reqwest::Client::new();
+        match charts::refresh(&client, &st.paths).await {
+            Ok(c) => {
+                *st.charts.write() = c;
+                *st.charts_error.lock() = None;
+            }
+            Err(e) => *st.charts_error.lock() = Some(e),
+        }
+        st.charts_loading.store(false, Ordering::Relaxed);
+    });
+}
+
+async fn api_charts(State(st): State<Arc<GuiState>>) -> impl IntoResponse {
+    let c = st.charts.read();
+    Json(json!({
+        "ok": true,
+        "loading": st.charts_loading.load(Ordering::Relaxed),
+        "error": st.charts_error.lock().clone(),
+        "updated": c.updated,
+        "lists": c.lists,
+    }))
+}
+
+async fn api_charts_refresh(State(st): State<Arc<GuiState>>) -> impl IntoResponse {
+    start_charts_refresh(st);
+    Json(json!({ "ok": true }))
+}
+
+async fn api_catalog(State(st): State<Arc<GuiState>>) -> impl IntoResponse {
+    let list = st.catalog.read();
+    Json(json!({
+        "ok": true,
+        "loading": st.catalog_loading.load(Ordering::Relaxed),
+        "error": st.catalog_error.lock().clone(),
+        "updated": list.updated,
+        "games": list.games,
+    }))
+}
+
+async fn api_catalog_refresh(State(st): State<Arc<GuiState>>) -> impl IntoResponse {
+    start_catalog_refresh(st);
+    Json(json!({ "ok": true }))
 }
 
 async fn api_hook(State(st): State<Arc<GuiState>>, Json(req): Json<HookReq>) -> impl IntoResponse {
@@ -434,7 +509,29 @@ pub async fn run_gui(
         http: reqwest::Client::builder().timeout(Duration::from_secs(30)).build()?,
         last_seen: AtomicI64::new(0),
         closing: std::sync::atomic::AtomicBool::new(false),
+        catalog: parking_lot::RwLock::new(catalog_list::CatalogList::default()),
+        catalog_loading: std::sync::atomic::AtomicBool::new(false),
+        catalog_error: parking_lot::Mutex::new(None),
+        charts: parking_lot::RwLock::new(charts::Charts::default()),
+        charts_loading: std::sync::atomic::AtomicBool::new(false),
+        charts_error: parking_lot::Mutex::new(None),
     });
+    {
+        let cached = charts::load_cached(&state.paths);
+        let fresh = charts::is_fresh(&cached);
+        *state.charts.write() = cached;
+        if !fresh {
+            start_charts_refresh(Arc::clone(&state));
+        }
+    }
+    {
+        let cached = catalog_list::load_cached(&state.paths);
+        let fresh = catalog_list::is_fresh(&cached);
+        *state.catalog.write() = cached;
+        if !fresh {
+            start_catalog_refresh(Arc::clone(&state));
+        }
+    }
 
     let app = Router::new()
         .route("/", get(page))
@@ -443,6 +540,10 @@ pub async fn run_gui(
         .route("/api/closing", post(api_closing))
         .route("/api/quit", post(api_quit))
         .route("/api/state", get(api_state))
+        .route("/api/catalog", get(api_catalog))
+        .route("/api/catalog-refresh", post(api_catalog_refresh))
+        .route("/api/charts", get(api_charts))
+        .route("/api/charts-refresh", post(api_charts_refresh))
         .route("/api/accounts", get(api_accounts))
         .route("/api/account", post(api_account))
         .route("/api/account-block", post(api_account_block))
