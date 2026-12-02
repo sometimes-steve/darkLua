@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MacLua Control Panel</title>
+<style>
+  :root {
+    --bg: #11151c; --panel: #1a2029; --panel2: #202835; --line: #2b3545;
+    --text: #e6ebf2; --muted: #8b97a9; --accent: #38bdf8; --ok: #34d399;
+    --warn: #fbbf24; --bad: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  header { padding: 18px 24px; border-bottom: 1px solid var(--line); display: flex;
+    align-items: center; gap: 12px; }
+  header h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  header .ver { color: var(--muted); font-size: 12px; }
+  header .spacer { flex: 1; }
+  main { max-width: 860px; margin: 0 auto; padding: 18px 24px 40px; display: grid; gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 14px 16px; display: grid; grid-template-columns: 34px 1fr auto; gap: 4px 14px;
+    align-items: center; }
+  .num { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--panel2); color: var(--muted); font-weight: 600; border: 1px solid var(--line); }
+  .card.done .num { background: rgba(52,211,153,.15); color: var(--ok); border-color: var(--ok); }
+  .card.busy .num { color: var(--warn); border-color: var(--warn); }
+  .title { font-weight: 600; }
+  .desc { color: var(--muted); font-size: 12.5px; grid-column: 2; }
+  .actions { grid-row: 1 / span 2; grid-column: 3; display: flex; align-items: center; gap: 8px; }
+  .extra { grid-column: 1 / -1; margin-top: 8px; }
+  button { background: var(--accent); color: #04141f; border: 0; border-radius: 8px;
+    padding: 8px 14px; font-weight: 600; cursor: pointer; font-size: 13px; }
+  button.secondary { background: var(--panel2); color: var(--text); border: 1px solid var(--line); }
+  button.danger { background: transparent; color: var(--bad); border: 1px solid var(--bad); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .pill { font-size: 11.5px; padding: 3px 9px; border-radius: 999px; background: var(--panel2);
+    color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
+  .pill.ok { color: var(--ok); border-color: var(--ok); }
+  .pill.warn { color: var(--warn); border-color: var(--warn); }
+  .pill.bad { color: var(--bad); border-color: var(--bad); }
+  /* toggle */
+  .switch { position: relative; width: 46px; height: 26px; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider { position: absolute; inset: 0; background: var(--panel2); border: 1px solid var(--line);
+    border-radius: 999px; cursor: pointer; transition: .15s; }
+  .slider::before { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px;
+    background: var(--muted); border-radius: 50%; transition: .15s; }
+  .switch input:checked + .slider { background: rgba(56,189,248,.25); border-color: var(--accent); }
+  .switch input:checked + .slider::before { transform: translateX(20px); background: var(--accent); }
+  .switch input:disabled + .slider { opacity: .5; cursor: not-allowed; }
+  input[type=text] { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 9px 12px; font-size: 14px; outline: none; }
+  input[type=text]:focus { border-color: var(--accent); }
+  .results { margin-top: 8px; display: grid; gap: 6px; max-height: 230px; overflow: auto; }
+  .hit { display: flex; align-items: center; gap: 10px; background: var(--panel2);
+    border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+  .hit:hover { border-color: var(--accent); }
+  .hit.sel { border-color: var(--ok); }
+  .hit img { width: 92px; height: 43px; object-fit: cover; border-radius: 4px; background: #000; }
+  .hit .nm { flex: 1; }
+  .hit .id { color: var(--muted); font-size: 12px; }
+  .bar { height: 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0; background: linear-gradient(90deg,#0ea5e9,#38bdf8);
+    transition: width .4s; }
+  .stats { display: flex; gap: 18px; flex-wrap: wrap; color: var(--muted); font-size: 12.5px; margin-top: 8px; }
+  .stats b { color: var(--text); font-weight: 600; }
+  .note { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .msg { margin-top: 8px; font-size: 12.5px; }
+  .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
+  #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--panel2);
+    border: 1px solid var(--line); padding: 10px 16px; border-radius: 10px; display: none; max-width: 80%; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2"><path d="M4 7l8-4 8 4v10l-8 4-8-4z"/><path d="M4 7l8 4 8-4M12 11v10"/></svg>
+  <h1>MacLua Control Panel</h1>
+  <span class="ver" id="ver"></span>
+  <span class="spacer"></span>
+  <span class="pill" id="conn">connecting…</span>
+</header>
+
+<main>
+  <!-- 1 Install -->
+  <section class="card" id="c-install">
+    <div class="num">1</div>
+    <div class="title">Install MacLua</div>
+    <div class="actions"><span class="pill" id="p-install">…</span><button id="b-install">Install</button></div>
+    <div class="desc" id="d-install">Copies MacLua to your user folder and adds it to PATH. No admin needed.</div>
+  </section>
+
+  <!-- 2 Hook -->
+  <section class="card" id="c-hook">
+    <div class="num">2</div>
+    <div class="title">Steam hook</div>
+    <div class="actions"><span class="pill" id="p-hook">…</span>
+      <label class="switch"><input type="checkbox" id="t-hook"><span class="slider"></span></label></div>
+    <div class="desc">Turns on Steam's debug port marker and the start-at-login launcher so the MacLua button can appear in Steam. Turn off to remove both.</div>
+  </section>
+
+  <!-- 3 Bridge -->
+  <section class="card" id="c-bridge">
+    <div class="num">3</div>
+    <div class="title">Bridge</div>
+    <div class="actions"><span class="pill" id="p-bridge">…</span><button id="b-bridge">Open bridge</button></div>
+    <div class="desc">The local background service (127.0.0.1:6767) that adds games and runs downloads.</div>
+  </section>
+
+  <!-- 4 Steam -->
+  <section class="card" id="c-steam">
+    <div class="num">4</div>
+    <div class="title">Steam</div>
+    <div class="actions"><span class="pill" id="p-steam">…</span><button id="b-steam">Launch Steam</button></div>
+    <div class="desc" id="d-steam">Starts Steam with the debug port so MacLua can add its button. If Steam is already running it is closed cleanly first.</div>
+  </section>
+
+  <!-- 5 Add game -->
+  <section class="card" id="c-add">
+    <div class="num">5</div>
+    <div class="title">Add a game</div>
+    <div class="actions"><span class="pill" id="p-add">no game selected</span><button id="b-add" disabled>Add game</button></div>
+    <div class="desc">Search by name or type an AppID, pick the game, then add it. Needs the bridge running.</div>
+    <div class="extra">
+      <input type="text" id="q" placeholder="Search Steam games… (e.g. Portal 2, or 620)" autocomplete="off">
+      <div class="results" id="results"></div>
+      <div class="msg" id="add-msg"></div>
+    </div>
+  </section>
+
+  <!-- 6 Download -->
+  <section class="card" id="c-dl">
+    <div class="num">6</div>
+    <div class="title">Download</div>
+    <div class="actions"><span class="pill" id="p-dl">idle</span>
+      <button id="b-dl" disabled>Download</button><button id="b-cancel" class="danger hidden">Cancel</button></div>
+    <div class="desc" id="d-dl">Downloads the game files straight from Steam's CDN into your Steam library folder.</div>
+    <div class="extra" id="dl-box">
+      <div class="bar"><i id="bar"></i></div>
+      <div class="stats">
+        <span><b id="s-pct">0%</b> complete</span>
+        <span><b id="s-mb">0</b> / <b id="s-total">0</b> MB</span>
+        <span><b id="s-speed">0</b> MB/s</span>
+        <span>ETA <b id="s-eta">–</b></span>
+        <span id="s-name"></span>
+      </div>
+      <div class="msg" id="dl-msg"></div>
+    </div>
+  </section>
+  <div class="note">Tip: closing this window quits the panel; the bridge keeps running until you press "Close bridge".</div>
+</main>
+<div id="toast"></div>
+
+<script>
+const TOKEN = (location.hash || "").replace(/^#/, "");
+history.replaceState(null, "", location.pathname);   // keep the token out of the address bar
+const $ = (id) => document.getElementById(id);
+let S = {};            // last /api/state
+let selected = null;   // {appid, name}
+let addedAppId = null; // game successfully added this session
+let busy = {};
+
+function toast(t, ms = 4000) {
+  const el = $("toast"); el.textContent = t; el.style.display = "block";
+  clearTimeout(toast._t); toast._t = setTimeout(() => (el.style.display = "none"), ms);
+}
+async function api(path, opts = {}) {
+  const r = await fetch("/api" + path, {
+    method: opts.method || "GET",
+    headers: { "x-gui-token": TOKEN, "content-type": "application/json" },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  let j = {}; try { j = await r.json(); } catch (_) {}
+  if (!r.ok && !j.error) j.error = "HTTP " + r.status;
+  return j;
+}
+function pill(id, text, cls) { const e = $(id); e.textContent = text; e.className = "pill " + (cls || ""); }
+function card(id, done, isBusy) { const c = $(id); c.classList.toggle("done", !!done); c.classList.toggle("busy", !!isBusy); }
+function withBusy(key, btn, fn) {
+  return async () => {
+    if (busy[key]) return; busy[key] = true; btn.disabled = true;
+    try { await fn(); } finally { busy[key] = false; await refresh(); }
+  };
+}
+
+/* ---------- state ---------- */
+async function refresh() {
+  const s = await api("/state");
+  if (!s.ok) { pill("conn", "disconnected", "bad"); return; }
+  S = s; pill("conn", "connected", "ok"); $("ver").textContent = "v" + s.version;
+
+  pill("p-install", s.installed ? "installed" : "not installed", s.installed ? "ok" : "warn");
+  $("b-install").textContent = s.installed ? "Reinstall" : "Install";
+  $("b-install").className = s.installed ? "secondary" : "";
+  $("b-install").disabled = !!busy.install;
+  card("c-install", s.installed, busy.install);
+
+  $("t-hook").checked = !!s.hook_enabled; $("t-hook").disabled = !!busy.hook;
+  pill("p-hook", s.hook_enabled ? "on" : "off", s.hook_enabled ? "ok" : "");
+  card("c-hook", s.hook_enabled, busy.hook);
+
+  pill("p-bridge", s.bridge_running ? "running" : "stopped", s.bridge_running ? "ok" : "warn");
+  $("b-bridge").textContent = s.bridge_running ? "Close bridge" : "Open bridge";
+  $("b-bridge").className = s.bridge_running ? "secondary" : "";
+  $("b-bridge").disabled = !!busy.bridge;
+  card("c-bridge", s.bridge_running, busy.bridge);
+
+  if (!s.steam_found) { pill("p-steam", "Steam not found", "bad"); }
+  else if (s.steam_running && s.cdp_active) pill("p-steam", "running · hooked", "ok");
+  else if (s.steam_running) pill("p-steam", "running · no debug port", "warn");
+  else pill("p-steam", "not running", "");
+  $("b-steam").textContent = s.steam_running ? "Restart Steam" : "Launch Steam";
+  $("b-steam").className = s.steam_running ? "secondary" : "";
+  $("b-steam").disabled = !!busy.steam || !s.steam_found;
+  card("c-steam", s.steam_running && s.cdp_active, busy.steam);
+
+  updateAddButtons();
+}
+function updateAddButtons() {
+  const canAdd = S.bridge_running && selected && !busy.add;
+  $("b-add").disabled = !canAdd;
+  $("b-add").textContent = addedAppId === (selected && selected.appid) ? "Added ✓" : "Add game";
+  const canDl = S.bridge_running && addedAppId && !busy.dl && !activeFor(addedAppId);
+  $("b-dl").disabled = !canDl;
+}
+
+/* ---------- actions ---------- */
+$("b-install").onclick = withBusy("install", $("b-install"), async () => {
+  const r = await api("/install", { method: "POST" });
+  toast(r.ok ? "Installed to " + r.path : "Install failed: " + r.error);
+});
+$("t-hook").onchange = async (e) => {
+  const want = e.target.checked; busy.hook = true; e.target.disabled = true;
+  const r = await api("/hook", { method: "POST", body: { enabled: want } });
+  busy.hook = false;
+  toast(r.ok === false ? "Hook change failed: " + (r.error || "") :
+    want ? "Hook on (restart Steam to load it)" : "Hook off");
+  await refresh();
+};
+$("b-bridge").onclick = withBusy("bridge", $("b-bridge"), async () => {
+  const r = await api("/bridge", { method: "POST", body: { running: !S.bridge_running } });
+  if (r.ok === false) toast(r.error || "Bridge action failed");
+});
+$("b-steam").onclick = withBusy("steam", $("b-steam"), async () => {
+  const r = await api("/steam", { method: "POST", body: { action: S.steam_running ? "restart" : "launch" } });
+  if (r.ok === false) { toast(r.error || "Could not start Steam"); return; }
+  toast("Steam is starting…");
+  // keep polling a bit so the card reflects the new state
+  for (let i = 0; i < 25; i++) { await new Promise(r => setTimeout(r, 2000)); await refresh();
+    if (S.steam_running && S.cdp_active) break; }
+});
+
+/* search + add */
+let searchTimer = null;
+$("q").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(doSearch, 350); });
+async function doSearch() {
+  const q = $("q").value.trim(); const box = $("results"); box.innerHTML = "";
+  if (!q) return;
+  if (!S.bridge_running) { box.innerHTML = '<div class="note">Open the bridge (step 3) to search.</div>'; return; }
+  if (/^\d+$/.test(q)) renderHits([{ appid: +q, name: "AppID " + q }]);
+  const r = await api("/proxy/search?q=" + encodeURIComponent(q));
+  if (r.error && !r.results) { box.innerHTML = ""; const d = document.createElement("div"); d.className = "note"; d.textContent = r.error; box.appendChild(d); return; }
+  renderHits(r.results || []);
+}
+function renderHits(hits) {
+  const box = $("results"); box.innerHTML = "";
+  hits.slice(0, 12).forEach((h) => {
+    const row = document.createElement("div"); row.className = "hit" + (selected && selected.appid === h.appid ? " sel" : "");
+    const img = document.createElement("img"); img.alt = "";
+    if (h.cover) img.src = h.cover; else img.style.visibility = "hidden";
+    img.onerror = () => (img.style.visibility = "hidden");
+    const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = h.name;
+    const id = document.createElement("span"); id.className = "id"; id.textContent = h.appid;
+    row.append(img, nm, id);
+    row.onclick = () => { selected = { appid: h.appid, name: h.name }; pill("p-add", h.name, "");
+      $("add-msg").textContent = ""; renderHits(hits); updateAddButtons(); };
+    box.appendChild(row);
+  });
+}
+$("b-add").onclick = async () => {
+  if (!selected) return; busy.add = true; $("b-add").disabled = true;
+  const msg = $("add-msg"); msg.className = "msg"; msg.textContent = "Adding… fetching keys and manifests (this can take a bit)";
+  const r = await api("/proxy/add", { method: "POST", body: { appid: selected.appid, name: selected.name } });
+  busy.add = false;
+  if (r.ok) { addedAppId = selected.appid; msg.className = "msg ok"; msg.textContent = r.message || "Added.";
+    pill("p-add", "added", "ok"); card("c-add", true); }
+  else { msg.className = "msg bad"; msg.textContent = r.error || "Add failed."; }
+  updateAddButtons();
+};
+
+/* download + progress */
+let Q = {};
+function activeFor(appid) { return Q.active && Q.active.appid === appid; }
+$("b-dl").onclick = async () => {
+  if (!addedAppId) return; busy.dl = true; $("b-dl").disabled = true;
+  const r = await api("/proxy/install", { method: "POST", body: { appid: addedAppId } });
+  busy.dl = false;
+  if (r.ok === false && !activeFor(addedAppId)) toast("Already queued or running");
+  await pollQueue();
+};
+$("b-cancel").onclick = async () => { if (addedAppId) { await api("/proxy/cancel", { method: "POST", body: { appid: addedAppId } }); await pollQueue(); } };
+const fmtEta = (s) => !s ? "–" : s > 3600 ? Math.floor(s/3600) + "h " + Math.floor(s%3600/60) + "m" : s > 60 ? Math.floor(s/60) + "m " + (s%60) + "s" : s + "s";
+async function pollQueue() {
+  if (!S.bridge_running) { return; }
+  const q = await api("/proxy/queue"); if (q.error && !q.active && !q.history) return; Q = q;
+  const it = q.active || (q.queued || []).find(i => i.appid === addedAppId);
+  const hist = (q.history || []).find && (q.history || []).find(h => h.appid === addedAppId);
+  const live = it && (!addedAppId || it.appid === addedAppId);
+  $("b-cancel").classList.toggle("hidden", !live);
+  if (live) {
+    const frac = Math.max(0, Math.min(1, it.fraction || (it.total_bytes ? it.bytes / it.total_bytes : 0)));
+    $("bar").style.width = (frac * 100).toFixed(2) + "%";
+    $("s-pct").textContent = (frac * 100).toFixed(1) + "%";
+    $("s-mb").textContent = Math.round(it.mb || 0).toLocaleString();
+    $("s-total").textContent = Math.round(it.total_mb || 0).toLocaleString();
+    $("s-speed").textContent = (it.speed_mbps || 0).toFixed(1);
+    $("s-eta").textContent = fmtEta(it.eta_sec);
+    $("s-name").textContent = it.name || "";
+    pill("p-dl", it.status || "downloading", it.status === "queued" ? "warn" : "ok"); card("c-dl", false, true);
+    $("dl-msg").className = "msg"; $("dl-msg").textContent = it.error || "";
+  } else if (hist) {
+    const failed = hist.status && /error|fail|cancel/i.test(hist.status);
+    pill("p-dl", hist.status || "finished", failed ? "bad" : "ok"); card("c-dl", !failed);
+    if (!failed) $("bar").style.width = "100%";
+    $("dl-msg").className = "msg " + (failed ? "bad" : "ok");
+    $("dl-msg").textContent = hist.error || (failed ? "" : "Download finished.");
+  }
+  updateAddButtons();
+}
+
+async function loop() {
+  await refresh(); await pollQueue();
+  setTimeout(loop, 1500);
+}
+if (!TOKEN) { pill("conn", "missing token — reopen with `maclua gui`", "bad"); } else { loop(); }
+</script>
+</body>
+</html>

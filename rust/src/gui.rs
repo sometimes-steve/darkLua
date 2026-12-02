@@ -1,0 +1,424 @@
+//! `maclua gui`: a local, token-protected control panel (served on 127.0.0.1 and shown in an
+//! app-style browser window) that walks through install -> Steam hook -> bridge -> Steam ->
+//! add game -> download with live progress.
+//!
+//! Security model: binds to loopback only, rejects unexpected `Host` headers (DNS rebinding),
+//! and requires a per-launch random token (passed to the page in the URL fragment, never sent
+//! to a server) on every `/api` call. The bridge token is attached server-side when proxying,
+//! so it never reaches the page.
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::{
+    body::Bytes,
+    extract::{Path, Request, State},
+    http::{header, HeaderMap, Method, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{any, get, post},
+    Json, Router,
+};
+use serde::Deserialize;
+use serde_json::json;
+use subtle::ConstantTimeEq;
+
+use crate::engine::{agent, steamhook};
+use crate::server::auth::get_or_create_token;
+use crate::server::cdp;
+use crate::util::paths::MacLuaPaths;
+
+const PAGE: &str = include_str!("gui.html");
+const BRIDGE_PORT: u16 = 6767;
+
+/// Bridge endpoints the GUI may call (everything else is refused).
+const PROXY_ALLOW: &[&str] = &[
+    "health", "search", "add", "install", "queue", "cancel", "remove", "library", "status",
+];
+
+struct GuiState {
+    paths: MacLuaPaths,
+    gui_token: String,
+    port: u16,
+    http: reqwest::Client,
+    /// Unix seconds of the last authenticated page call (0 = page never connected).
+    last_seen: AtomicI64,
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+#[derive(Deserialize)]
+struct HookReq {
+    enabled: bool,
+}
+#[derive(Deserialize)]
+struct BridgeReq {
+    running: bool,
+}
+#[derive(Deserialize)]
+struct SteamReq {
+    action: String,
+}
+
+fn ct_eq(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.as_bytes().ct_eq(b.as_bytes()).into()
+}
+
+fn err(status: StatusCode, msg: &str) -> Response {
+    (status, Json(json!({ "ok": false, "error": msg }))).into_response()
+}
+
+/// Rejects foreign `Host` headers and requires the GUI token on `/api/*`.
+async fn guard(State(st): State<Arc<GuiState>>, req: Request, next: Next) -> Response {
+    let host_ok = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .is_some_and(|h| h == format!("127.0.0.1:{}", st.port) || h == format!("localhost:{}", st.port));
+    if !host_ok {
+        return err(StatusCode::FORBIDDEN, "bad host");
+    }
+    if req.uri().path().starts_with("/api/") {
+        let tok_ok = req
+            .headers()
+            .get("x-gui-token")
+            .and_then(|h| h.to_str().ok())
+            .is_some_and(|t| ct_eq(t, &st.gui_token));
+        if !tok_ok {
+            return err(StatusCode::UNAUTHORIZED, "missing or invalid GUI token");
+        }
+        st.last_seen.store(now_secs(), Ordering::Relaxed);
+    }
+    next.run(req).await
+}
+
+async fn page() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        PAGE,
+    )
+}
+
+async fn bridge_up(http: &reqwest::Client) -> bool {
+    http.get(format!("http://127.0.0.1:{BRIDGE_PORT}/health"))
+        .timeout(Duration::from_millis(800))
+        .send()
+        .await
+        .map(|r| r.status().is_success())
+        .unwrap_or(false)
+}
+
+fn hook_enabled(paths: &MacLuaPaths) -> bool {
+    paths.cef_marker_candidates().iter().any(|m| m.exists())
+        && agent::is_bridge_agent_installed(paths)
+}
+
+async fn api_state(State(st): State<Arc<GuiState>>) -> impl IntoResponse {
+    let paths = st.paths.clone();
+    let steam_exe = paths.steam_root().join("steam.exe");
+    let steam_found = steam_exe.is_file() || cfg!(not(windows));
+    let (steam_running, installed) = {
+        let p = paths.clone();
+        tokio::task::spawn_blocking(move || (steamhook::is_steam_running(), p.installed_binary().is_file()))
+            .await
+            .unwrap_or((false, false))
+    };
+    Json(json!({
+        "ok": true,
+        "version": env!("CARGO_PKG_VERSION"),
+        "installed": installed,
+        "install_path": paths.installed_binary().to_string_lossy(),
+        "steam_found": steam_found,
+        "steam_root": paths.steam_root().to_string_lossy(),
+        "hook_enabled": hook_enabled(&paths),
+        "bridge_running": bridge_up(&st.http).await,
+        "steam_running": steam_running,
+        "cdp_active": cdp::is_cdp_available(Duration::from_millis(600)).await,
+    }))
+}
+
+/// Copies this executable into `%APPDATA%\MacLua\bin` and adds that folder to the user PATH.
+async fn api_install(State(st): State<Arc<GuiState>>) -> impl IntoResponse {
+    let paths = st.paths.clone();
+    let res = tokio::task::spawn_blocking(move || -> Result<String, String> {
+        let dest = paths.installed_binary();
+        let src = std::env::current_exe().map_err(|e| e.to_string())?;
+        if src != dest {
+            if let Some(dir) = dest.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
+            std::fs::copy(&src, &dest).map_err(|e| {
+                format!("could not copy binary (is the bridge using it? close it first): {e}")
+            })?;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let dir: PathBuf = dest.parent().map(PathBuf::from).unwrap_or_default();
+            let script = "$d=$env:MACLUA_BIN_DIR; $p=[Environment]::GetEnvironmentVariable('Path','User'); \
+                if (($p -split ';') -notcontains $d) { [Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';' + $d), 'User') }";
+            let _ = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-Command", script])
+                .env("MACLUA_BIN_DIR", dir)
+                .creation_flags(0x0800_0000)
+                .status();
+        }
+        Ok(dest.to_string_lossy().into_owned())
+    })
+    .await;
+    match res {
+        Ok(Ok(path)) => Json(json!({ "ok": true, "path": path })).into_response(),
+        Ok(Err(e)) => err(StatusCode::INTERNAL_SERVER_ERROR, &e),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+async fn api_hook(State(st): State<Arc<GuiState>>, Json(req): Json<HookReq>) -> impl IntoResponse {
+    let paths = st.paths.clone();
+    let out = tokio::task::spawn_blocking(move || {
+        if req.enabled {
+            steamhook::enable_hook(&paths)
+        } else {
+            steamhook::disable_hook(&paths)
+        }
+    })
+    .await
+    .unwrap_or_else(|e| json!({ "ok": false, "error": e.to_string() }));
+    Json(out)
+}
+
+async fn api_bridge(State(st): State<Arc<GuiState>>, Json(req): Json<BridgeReq>) -> impl IntoResponse {
+    if req.running {
+        if bridge_up(&st.http).await {
+            return Json(json!({ "ok": true, "already": true })).into_response();
+        }
+        match spawn_bridge(&st.paths) {
+            Ok(()) => {
+                for _ in 0..30 {
+                    if bridge_up(&st.http).await {
+                        return Json(json!({ "ok": true })).into_response();
+                    }
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+                err(StatusCode::GATEWAY_TIMEOUT, "bridge did not start within 6s")
+            }
+            Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e),
+        }
+    } else {
+        stop_bridge();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        Json(json!({ "ok": true, "running": bridge_up(&st.http).await })).into_response()
+    }
+}
+
+fn spawn_bridge(paths: &MacLuaPaths) -> Result<(), String> {
+    let bin = agent::preferred_binary_path(paths);
+    let logs = paths.logs_dir();
+    std::fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(logs.join("bridge.log"))
+        .map_err(|e| e.to_string())?;
+    let log_err = log.try_clone().map_err(|e| e.to_string())?;
+    let mut cmd = std::process::Command::new(bin);
+    cmd.args(["bridge", "serve"])
+        .stdin(std::process::Stdio::null())
+        .stdout(log)
+        .stderr(log_err);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW | DETACHED_PROCESS: outlives the GUI, no console window.
+        cmd.creation_flags(0x0800_0000 | 0x0000_0008);
+    }
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+fn stop_bridge() {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let script = "Get-CimInstance Win32_Process -Filter \"Name='maclua.exe'\" | \
+            Where-Object { $_.CommandLine -match 'bridge\\s+serve' } | \
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force }";
+        let _ = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-Command", script])
+            .creation_flags(0x0800_0000)
+            .status();
+    }
+}
+
+async fn api_steam(State(st): State<Arc<GuiState>>, Json(req): Json<SteamReq>) -> impl IntoResponse {
+    if req.action != "launch" && req.action != "restart" {
+        return err(StatusCode::BAD_REQUEST, "action must be launch or restart");
+    }
+    if cfg!(windows) && !st.paths.steam_root().join("steam.exe").is_file() {
+        return err(StatusCode::NOT_FOUND, "steam.exe not found");
+    }
+    // restart_steam is also a clean "launch" when Steam is not running. Runs in the background;
+    // the page polls /api/state for the result.
+    let paths = st.paths.clone();
+    tokio::spawn(async move {
+        let _ = steamhook::restart_steam(&paths, true).await;
+    });
+    Json(json!({ "ok": true })).into_response()
+}
+
+/// Forwards an allow-listed call to the bridge, attaching the bridge token server-side.
+async fn api_proxy(
+    State(st): State<Arc<GuiState>>,
+    Path(rest): Path<String>,
+    method: Method,
+    headers: HeaderMap,
+    req: Request,
+) -> Response {
+    let first = rest.split('/').next().unwrap_or("");
+    if !PROXY_ALLOW.contains(&first) || rest.contains("..") {
+        return err(StatusCode::FORBIDDEN, "endpoint not allowed");
+    }
+    let query = req.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
+    let body: Bytes = match axum::body::to_bytes(req.into_body(), 1 << 20).await {
+        Ok(b) => b,
+        Err(_) => return err(StatusCode::BAD_REQUEST, "bad body"),
+    };
+    let token = match get_or_create_token(&st.paths) {
+        Ok(t) => t,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    };
+    let url = format!("http://127.0.0.1:{BRIDGE_PORT}/{rest}{query}");
+    let mut rb = st
+        .http
+        .request(method, url)
+        .header("x-maclua-token", token)
+        .timeout(Duration::from_secs(180));
+    if !body.is_empty() {
+        let ct = headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("application/json")
+            .to_string();
+        rb = rb.header(header::CONTENT_TYPE, ct).body(body);
+    }
+    match rb.send().await {
+        Ok(resp) => {
+            let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+            let bytes = resp.bytes().await.unwrap_or_default();
+            (status, [(header::CONTENT_TYPE, "application/json")], bytes).into_response()
+        }
+        Err(e) => err(
+            StatusCode::BAD_GATEWAY,
+            &format!("bridge not reachable ({e}). Start the bridge first."),
+        ),
+    }
+}
+
+fn open_window(url: &str) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let candidates = [
+            std::env::var_os("ProgramFiles(x86)"),
+            std::env::var_os("ProgramFiles"),
+        ];
+        for base in candidates.into_iter().flatten() {
+            let edge = PathBuf::from(base).join("Microsoft/Edge/Application/msedge.exe");
+            if edge.is_file()
+                && std::process::Command::new(&edge)
+                    .arg(format!("--app={url}"))
+                    .arg("--window-size=1000,860")
+                    .spawn()
+                    .is_ok()
+            {
+                return;
+            }
+        }
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", ""])
+            .arg(url)
+            .creation_flags(0x0800_0000)
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = url;
+    }
+}
+
+pub async fn run_gui(
+    paths: MacLuaPaths,
+    port: u16,
+    open: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut raw = [0u8; 24];
+    getrandom::getrandom(&mut raw).map_err(|e| format!("CSPRNG failure: {e}"))?;
+    let gui_token = hex::encode(raw);
+
+    let state = Arc::new(GuiState {
+        paths,
+        gui_token: gui_token.clone(),
+        port,
+        http: reqwest::Client::builder().timeout(Duration::from_secs(30)).build()?,
+        last_seen: AtomicI64::new(0),
+    });
+
+    let app = Router::new()
+        .route("/", get(page))
+        .route("/api/state", get(api_state))
+        .route("/api/install", post(api_install))
+        .route("/api/hook", post(api_hook))
+        .route("/api/bridge", post(api_bridge))
+        .route("/api/steam", post(api_steam))
+        .route("/api/proxy/*rest", any(api_proxy))
+        .layer(middleware::from_fn_with_state(Arc::clone(&state), guard))
+        .with_state(Arc::clone(&state));
+
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .map_err(|e| format!("cannot listen on {addr} (is the GUI already open?): {e}"))?;
+    let url = format!("http://127.0.0.1:{port}/#{gui_token}");
+    println!("MacLua GUI running at http://127.0.0.1:{port}/ (close this window or press Ctrl+C to quit)");
+    if open {
+        open_window(&url);
+        // Quit when the window is closed: the page polls every ~1.5s, so 20s of silence after
+        // it first connected means it is gone.
+        let watch = Arc::clone(&state);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                let seen = watch.last_seen.load(Ordering::Relaxed);
+                if seen != 0 && now_secs() - seen > 20 {
+                    std::process::exit(0);
+                }
+            }
+        });
+        #[cfg(windows)]
+        {
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn FreeConsole() -> i32;
+            }
+            // SAFETY: FreeConsole takes no arguments and only detaches this process's console.
+            unsafe {
+                FreeConsole();
+            }
+        }
+    } else {
+        println!("Open: {url}");
+    }
+    axum::serve(listener, app).await?;
+    Ok(())
+}

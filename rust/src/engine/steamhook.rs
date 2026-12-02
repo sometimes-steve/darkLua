@@ -62,6 +62,13 @@ pub fn enable_hook(paths: &MacLuaPaths) -> Value {
     let _ = ensure_private_dir(paths.maclua_support_dir());
     let mut created_markers = Vec::new();
     let mut existed_markers = Vec::new();
+    // Markers a previous `enable` created must stay recorded as ours, so `disable` removes them
+    // even if `enable` runs again later (re-running must not reclassify them as pre-existing).
+    let previously_created: Vec<String> = fs::read_to_string(paths.hook_manifest_path())
+        .ok()
+        .and_then(|s| serde_json::from_str::<HookManifest>(&s).ok())
+        .map(|m| m.created_markers)
+        .unwrap_or_default();
 
     for marker in paths.cef_marker_candidates() {
         let Some(parent) = marker.parent() else {
@@ -71,7 +78,12 @@ pub fn enable_hook(paths: &MacLuaPaths) -> Value {
             continue;
         }
         if marker.exists() {
-            existed_markers.push(marker.to_string_lossy().into_owned());
+            let key = marker.to_string_lossy().into_owned();
+            if previously_created.contains(&key) {
+                created_markers.push(key);
+            } else {
+                existed_markers.push(key);
+            }
         } else if fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -224,7 +236,7 @@ fn win_cmd(program: &str, args: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
-fn is_steam_running() -> bool {
+pub fn is_steam_running() -> bool {
     #[cfg(target_os = "macos")]
     {
         let checks: &[&[&str]] = &[

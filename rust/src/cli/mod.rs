@@ -122,6 +122,14 @@ pub enum Commands {
     #[command(about = "native Steam CEF integration (enable, disable, status, inject, restart)")]
     SteamHook { action: String },
 
+    #[command(about = "open the graphical control panel (install, hook, bridge, Steam, add game, download)")]
+    Gui {
+        #[arg(long, default_value = "6768")]
+        port: u16,
+        #[arg(long, help = "do not open a window; print the URL instead")]
+        no_open: bool,
+    },
+
     #[command(about = "community game collections (list, show, add)")]
     Collections {
         action: String,
@@ -1274,6 +1282,10 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             }
             other => return Err(format!("unknown bridge action: {other}").into()),
         },
+
+        Commands::Gui { port, no_open } => {
+            crate::gui::run_gui(paths.clone(), port, !no_open).await?;
+        }
 
         Commands::SteamHook { action } => {
             let client = build_http_client()?;
