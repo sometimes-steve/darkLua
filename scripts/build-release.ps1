@@ -3,7 +3,7 @@
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 $Dist = Join-Path $Root "dist"
-$Stage = Join-Path $Dist "stage"
+$Stage = Join-Path $Dist "darkLua"
 
 & cargo build --manifest-path (Join-Path $Root "rust\Cargo.toml") --release
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
@@ -22,6 +22,5 @@ Remove-Item -Force $zip -ErrorAction SilentlyContinue
 Compress-Archive -Path (Join-Path $Stage "*") -DestinationPath $zip
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
 "$hash  darkLua-windows-x86_64.zip" | Set-Content (Join-Path $Dist "SHA256SUMS.txt")
-Remove-Item -Recurse -Force $Stage
 Write-Host "Built $zip"
 Write-Host "SHA-256: $hash"
