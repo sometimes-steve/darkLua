@@ -407,6 +407,54 @@ async fn api_steam(State(st): State<Arc<GuiState>>, Json(req): Json<SteamReq>) -
     Json(json!({ "ok": true })).into_response()
 }
 
+#[derive(Deserialize)]
+struct LaunchReq {
+    appid: u32,
+}
+
+/// Starts an installed game's exe directly (skipping Steam's pre-launch update check).
+/// Steam must be running so Steamworks and the license still work.
+async fn api_launch_game(State(st): State<Arc<GuiState>>, Json(req): Json<LaunchReq>) -> impl IntoResponse {
+    let paths = st.paths.clone();
+    let appid = req.appid;
+    let res = tokio::task::spawn_blocking(move || -> Result<String, String> {
+        if !steamhook::is_steam_running() {
+            return Err("Steam isn't running. Start Steam first (Setup tab), then launch the game.".into());
+        }
+        let steamapps = paths.steamapps_dir();
+        let installdir = install::manifest_installdir(&steamapps, appid)
+            .ok_or("Game isn't installed (no appmanifest).")?;
+        let game_dir = crate::util::paths::safe_join_relative(&steamapps.join("common"), &installdir)
+            .map_err(|e| e.to_string())?;
+        if !game_dir.is_dir() {
+            return Err("Install folder not found. Download the game first.".into());
+        }
+        let exe_rel = crate::engine::appinfo::open_cached(paths.appinfo_path())
+            .ok()
+            .and_then(|r| r.get_launch_executable(appid))
+            .ok_or("Couldn't find this game's launch executable in Steam's app info.")?;
+        let exe = crate::util::paths::safe_join_relative(&game_dir, &exe_rel.replace('\\', "/"))
+            .map_err(|e| e.to_string())?;
+        if !exe.is_file() {
+            return Err(format!("Executable not found: {exe_rel}"));
+        }
+        let work = exe.parent().unwrap_or(&game_dir).to_path_buf();
+        std::process::Command::new(&exe)
+            .current_dir(work)
+            .env("SteamAppId", appid.to_string())
+            .env("SteamGameId", appid.to_string())
+            .spawn()
+            .map_err(|e| format!("Couldn't start the game: {e}"))?;
+        Ok(exe_rel)
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+    match res {
+        Ok(exe) => Json(json!({ "ok": true, "exe": exe })).into_response(),
+        Err(m) => err(StatusCode::BAD_REQUEST, &m),
+    }
+}
+
 const FAVICON: &[u8] = include_bytes!("../../assets/darklua_icon.png");
 
 async fn favicon() -> Response {
@@ -550,6 +598,7 @@ pub async fn run_gui(
         .route("/api/hook", post(api_hook))
         .route("/api/bridge", post(api_bridge))
         .route("/api/steam", post(api_steam))
+        .route("/api/launch-game", post(api_launch_game))
         .route("/api/proxy/*rest", any(api_proxy))
         .layer(middleware::from_fn_with_state(Arc::clone(&state), guard))
         .with_state(Arc::clone(&state));

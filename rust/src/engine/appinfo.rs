@@ -291,6 +291,43 @@ impl AppInfoReader {
         Some(info)
     }
 
+    /// Returns the Windows launch executable (relative to the install dir) from
+    /// `config/launch/*`, preferring an entry with no `type` or `type = default`.
+    pub fn get_launch_executable(&self, appid: u32) -> Option<String> {
+        let tree = self.get_app_tree(appid).ok()?;
+        let AppValue::Section(cfg) = find_child(&tree, "config")? else {
+            return None;
+        };
+        let AppValue::Section(launch) = find_child(cfg, "launch")? else {
+            return None;
+        };
+        let mut fallback: Option<String> = None;
+        for (_, entry) in launch {
+            let AppValue::Section(e) = entry else { continue };
+            let Some(exe) = find_child(e, "executable").and_then(AppValue::as_string_cow) else {
+                continue;
+            };
+            let mut windows_ok = true;
+            let mut is_default = true;
+            if let Some(AppValue::Section(c)) = find_child(e, "config") {
+                if let Some(os) = find_child(c, "oslist").and_then(AppValue::as_string_cow) {
+                    windows_ok = os.to_ascii_lowercase().contains("windows");
+                }
+            }
+            if let Some(t) = find_child(e, "type").and_then(AppValue::as_string_cow) {
+                is_default = t.eq_ignore_ascii_case("default") || t.is_empty();
+            }
+            if !windows_ok {
+                continue;
+            }
+            if is_default {
+                return Some(exe);
+            }
+            fallback.get_or_insert(exe);
+        }
+        fallback
+    }
+
     pub fn get_name(&self, appid: u32) -> Option<String> {
         self.get_config(appid).and_then(|c| c.name)
     }
