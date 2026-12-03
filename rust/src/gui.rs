@@ -421,7 +421,7 @@ async fn api_launch_game(State(st): State<Arc<GuiState>>, Json(req): Json<Launch
         if !steamhook::is_steam_running() {
             return Err("Steam isn't running. Start Steam first (Setup tab), then launch the game.".into());
         }
-        let steamapps = paths.steamapps_dir();
+        let steamapps = paths.steamapps_dir_for(appid);
         let installdir = install::manifest_installdir(&steamapps, appid)
             .ok_or("Game isn't installed (no appmanifest).")?;
         let game_dir = crate::util::paths::safe_join_relative(&steamapps.join("common"), &installdir)
@@ -457,7 +457,7 @@ async fn api_launch_game(State(st): State<Arc<GuiState>>, Json(req): Json<Launch
 
 /// Opens an installed game's folder in Explorer.
 async fn api_open_game_dir(State(st): State<Arc<GuiState>>, Json(req): Json<LaunchReq>) -> impl IntoResponse {
-    let steamapps = st.paths.steamapps_dir();
+    let steamapps = st.paths.steamapps_dir_for(req.appid);
     let Some(installdir) = install::manifest_installdir(&steamapps, req.appid) else {
         return err(StatusCode::BAD_REQUEST, "Game isn't installed (no appmanifest).");
     };
@@ -471,6 +471,29 @@ async fn api_open_game_dir(State(st): State<Arc<GuiState>>, Json(req): Json<Laun
     match std::process::Command::new("explorer.exe").arg(&dir).spawn() {
         Ok(_) => Json(json!({ "ok": true })).into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &format!("Couldn't open folder: {e}")),
+    }
+}
+
+/// Steam library folders new downloads can go to, and the one currently chosen.
+async fn api_libraries(State(st): State<Arc<GuiState>>) -> impl IntoResponse {
+    let roots = st.paths.library_roots();
+    let current = st.paths.default_library().unwrap_or_else(|| st.paths.steam_root());
+    Json(json!({
+        "ok": true,
+        "libraries": roots.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>(),
+        "current": current.to_string_lossy(),
+    }))
+}
+
+#[derive(Deserialize)]
+struct LibraryReq {
+    path: String,
+}
+
+async fn api_set_library(State(st): State<Arc<GuiState>>, Json(req): Json<LibraryReq>) -> impl IntoResponse {
+    match st.paths.set_default_library(std::path::Path::new(&req.path)) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(m) => err(StatusCode::BAD_REQUEST, &m),
     }
 }
 
@@ -617,6 +640,8 @@ pub async fn run_gui(
         .route("/api/hook", post(api_hook))
         .route("/api/bridge", post(api_bridge))
         .route("/api/steam", post(api_steam))
+        .route("/api/libraries", get(api_libraries))
+        .route("/api/library", post(api_set_library))
         .route("/api/launch-game", post(api_launch_game))
         .route("/api/open-game-dir", post(api_open_game_dir))
         .route("/api/proxy/*rest", any(api_proxy))

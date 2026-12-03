@@ -233,7 +233,7 @@ pub async fn game_details(
     State(state): State<Arc<AppState>>,
     AxumPath(appid): AxumPath<u32>,
 ) -> impl IntoResponse {
-    let installed = install::is_game_installed(state.paths.steamapps_dir(), appid);
+    let installed = install::is_game_installed(state.paths.steamapps_dir_for(appid), appid);
     let managed = state
         .paths
         .stplug_in_dir()
@@ -449,9 +449,9 @@ pub async fn remove_game(
     let _ = fs::remove_file(&lua_file);
 
     state.queue.cancel(target_id);
-    if !install::is_game_installed(state.paths.steamapps_dir(), target_id) {
+    if !install::is_game_installed(state.paths.steamapps_dir_for(target_id), target_id) {
         // Partial download: clear its files too (only this app's own folders).
-        let steamapps = state.paths.steamapps_dir();
+        let steamapps = state.paths.steamapps_dir_for(target_id);
         if let Some(dir) = install::manifest_installdir(&steamapps, target_id) {
             if let Ok(p) = crate::util::paths::safe_join_relative(&steamapps.join("common"), &dir) {
                 let _ = fs::remove_dir_all(p);

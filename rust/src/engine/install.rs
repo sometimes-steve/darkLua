@@ -1037,7 +1037,7 @@ pub async fn fetch_app(
     let stplug_dir = paths.stplug_in_dir();
     let cache_dir = paths.key_cache_dir();
     let store_dir = paths.manifest_store_dir();
-    let steamapps_dir = paths.steamapps_dir();
+    let steamapps_dir = paths.steamapps_dir_for(appid);
     let depotcache_dir = paths.depotcache_dir();
 
     let lua_path = stplug_dir.join(format!("{appid}.lua"));
@@ -1243,7 +1243,7 @@ pub async fn fetch_app(
 /// Streaming chunk-by-chunk Adler-32 integrity verifier for an installed app.
 /// Returns the list of missing or mismatched relative file paths.
 pub fn verify_app(appid: u32, paths: &DarkLuaPaths) -> Result<Vec<String>, InstallError> {
-    let steamapps_dir = paths.steamapps_dir();
+    let steamapps_dir = paths.steamapps_dir_for(appid);
     let store_dir = paths.manifest_store_dir();
     let depotcache_dir = paths.depotcache_dir();
 

@@ -140,8 +140,72 @@ impl DarkLuaPaths {
     }
 
     pub fn appmanifest_path(&self, appid: u32) -> PathBuf {
-        self.steamapps_dir()
+        self.steamapps_dir_for(appid)
             .join(format!("appmanifest_{appid}.acf"))
+    }
+
+    /// Every Steam library root (the Steam install plus the folders in `libraryfolders.vdf`
+    /// whose `steamapps` directory exists). The Steam install is always first.
+    pub fn library_roots(&self) -> Vec<PathBuf> {
+        let norm = |p: &Path| p.to_string_lossy().trim_end_matches(['\\', '/']).to_ascii_lowercase();
+        let mut out = vec![self.steam_root()];
+        if let Ok(txt) = std::fs::read_to_string(self.steamapps_dir().join("libraryfolders.vdf")) {
+            for line in txt.lines() {
+                let parts: Vec<&str> = line.split('"').collect();
+                if parts.len() >= 4 && parts[1].eq_ignore_ascii_case("path") {
+                    let p = PathBuf::from(parts[3].replace("\\\\", "\\"));
+                    if p.join("steamapps").is_dir() && !out.iter().any(|o| norm(o) == norm(&p)) {
+                        out.push(p);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn library_setting_path(&self) -> PathBuf {
+        self.support_dir().join("library.json")
+    }
+
+    /// The library new downloads go to, if the user chose one that is still a Steam library.
+    pub fn default_library(&self) -> Option<PathBuf> {
+        let txt = std::fs::read_to_string(self.library_setting_path()).ok()?;
+        let v: serde_json::Value = serde_json::from_str(&txt).ok()?;
+        let want = PathBuf::from(v.get("default")?.as_str()?);
+        let norm = |p: &Path| p.to_string_lossy().trim_end_matches(['\\', '/']).to_ascii_lowercase();
+        self.library_roots().into_iter().find(|r| norm(r) == norm(&want))
+    }
+
+    /// Saves the library new downloads go to. Only an existing Steam library is accepted.
+    pub fn set_default_library(&self, root: &Path) -> Result<(), String> {
+        let norm = |p: &Path| p.to_string_lossy().trim_end_matches(['\\', '/']).to_ascii_lowercase();
+        let found = self
+            .library_roots()
+            .into_iter()
+            .find(|r| norm(r) == norm(root))
+            .ok_or("That isn't one of Steam's library folders.")?;
+        let path = self.library_setting_path();
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let body = serde_json::json!({ "default": found.to_string_lossy() });
+        std::fs::write(path, body.to_string()).map_err(|e| e.to_string())
+    }
+
+    /// `steamapps` folder for one app: where its appmanifest already lives, else the chosen
+    /// default library, else the Steam install.
+    pub fn steamapps_dir_for(&self, appid: u32) -> PathBuf {
+        let file = format!("appmanifest_{appid}.acf");
+        for root in self.library_roots() {
+            let sa = root.join("steamapps");
+            if sa.join(&file).is_file() {
+                return sa;
+            }
+        }
+        match self.default_library() {
+            Some(d) => d.join("steamapps"),
+            None => self.steamapps_dir(),
+        }
     }
 
     pub fn appcache_dir(&self) -> PathBuf {

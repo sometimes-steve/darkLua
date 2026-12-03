@@ -166,7 +166,8 @@
 <section class="win" id="c-lib">
   <div class="bar"><span class="no">05</span><span class="ttl">Your library</span><span class="shade">░▒▓</span></div>
   <div class="desc">Games you added. Download them into your Steam library folder, or remove them.</div>
-  <div class="ctl"><span class="pill" id="p-lib">…</span><button id="b-lib">Refresh</button></div>
+  <div class="ctl"><span class="pill" id="p-lib">…</span><button id="b-lib">Refresh</button>
+    <label style="margin-left:12px">Download to: <select id="lib-drive"></select></label></div>
   <div class="extra"><div class="glist" id="lib-list"></div><div class="info" id="lib-note"></div></div>
 </section>
 </div>
@@ -537,6 +538,19 @@ function paintGame(g) {
   }
 }
 $("b-lib").onclick = loadLibrary;
+/* where new downloads go: one of Steam's library folders */
+async function loadDrives() {
+  const r = await api("/libraries"); const sel = $("lib-drive");
+  if (!r.libraries) return;
+  sel.innerHTML = "";
+  r.libraries.forEach((p) => { const o = el("option", null, p); o.value = p; if (p === r.current) o.selected = true; sel.append(o); });
+}
+$("lib-drive").onchange = async (e) => {
+  const r = await api("/library", { method: "POST", body: { path: e.target.value } });
+  toast(r.ok === false ? (r.error || "Couldn't change folder") : "New downloads go to " + e.target.value, 3500);
+  loadDrives();
+};
+loadDrives();
 
 /* When Steam has not loaded a game yet the download fails with "no Windows depot with key":
    restart Steam so it picks the game up, then retry the download once. */

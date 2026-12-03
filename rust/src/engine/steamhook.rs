@@ -299,11 +299,7 @@ pub fn running_managed_appids(paths: &DarkLuaPaths) -> HashSet<u32> {
 
         {
         use std::os::windows::process::CommandExt;
-        let steamapps_dir = paths.steamapps_dir();
         let stplug = paths.stplug_in_dir();
-        let Ok(entries) = fs::read_dir(&steamapps_dir) else {
-            return running;
-        };
         // Executable paths of every running process (lowercased, `\` separators).
         let exe_paths: Vec<String> = std::process::Command::new("powershell.exe")
             .args([
@@ -321,6 +317,11 @@ pub fn running_managed_appids(paths: &DarkLuaPaths) -> HashSet<u32> {
                     .collect()
             })
             .unwrap_or_default();
+        for lib_root in paths.library_roots() {
+        let steamapps_dir = lib_root.join("steamapps");
+        let Ok(entries) = fs::read_dir(&steamapps_dir) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let name = entry.file_name();
             let Some(aid) = name
@@ -359,6 +360,7 @@ pub fn running_managed_appids(paths: &DarkLuaPaths) -> HashSet<u32> {
                 running.insert(aid);
             }
         }
+        }
     }
 
     running
@@ -367,13 +369,12 @@ pub fn running_managed_appids(paths: &DarkLuaPaths) -> HashSet<u32> {
 /// Returns managed base games immediately using local `appinfo.vdf` + SQLite cache (zero network I/O).
 pub fn get_managed_games(db: &Mutex<Database>, paths: &DarkLuaPaths) -> Vec<ManagedGameSummary> {
     let roots = ensure::root_games(paths);
-    let steamapps = paths.steamapps_dir();
     roots
         .into_iter()
         .map(|aid| {
             let name = catalog::resolve_name_local(aid, Some(paths), Some(db))
                 .unwrap_or_else(|| format!("Game {aid}"));
-            let installed = install::is_game_installed(&steamapps, aid);
+            let installed = install::is_game_installed(paths.steamapps_dir_for(aid), aid);
             ManagedGameSummary {
                 appid: aid,
                 name,
