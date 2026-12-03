@@ -476,8 +476,11 @@ async function removeGame(appid) {
 async function loadLibrary() {
   if (!S.bridge_running) { L = []; renderLibrary(); return; }
   const r = await api("/proxy/library"); if (!r.games) return;
-  L = r.games; renderLibrary();
+  L = r.games; await loadBypass(); renderLibrary();
 }
+/* games with an offline no-anti-cheat mode: appid -> is it on */
+var BYPASS = {};
+async function loadBypass() { const r = await api("/bypass-state"); BYPASS = (r && r.apps) || {}; }
 function renderLibrary() {
   const box = $("lib-list"); box.innerHTML = "";
   if (!S.bridge_running) {
@@ -533,6 +536,15 @@ function paintGame(g) {
     else { gs.className = "gs"; gs.textContent = "not installed"; }
     if (!g.installed) { const d = el("button", null, failed ? "Retry" : "Download"); d.onclick = () => startDownload(g.appid); ga.append(d); }
     if (g.installed) { const l = el("button", null, "Launch"); l.onclick = () => launchGame(g.appid); ga.append(l);
+      if (g.appid in BYPASS) {
+        const on = BYPASS[g.appid];
+        const b = el("button", null, on ? "Offline: on" : "Offline: off");
+        b.title = "Runs the game without anti-cheat. Offline play only; don't go online with it on.";
+        b.onclick = async () => {
+          const r = await api("/bypass", { method: "POST", body: { appid: g.appid, enabled: !on } });
+          if (r.ok === false) toast(r.error || "Couldn't change it"); await loadBypass(); paintGame(g); };
+        ga.append(b);
+      }
       const f = el("button", null, "Folder"); f.onclick = () => openGameDir(g.appid); ga.append(f); }
     const rm = el("button", "danger", "Remove"); rm.onclick = () => removeGame(g.appid); ga.append(rm);
   }

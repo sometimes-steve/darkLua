@@ -433,10 +433,17 @@ async fn api_launch_game(State(st): State<Arc<GuiState>>, Json(req): Json<Launch
             .ok()
             .and_then(|r| r.get_launch_executable(appid))
             .ok_or("Couldn't find this game's launch executable in Steam's app info.")?;
-        let exe = crate::util::paths::safe_join_relative(&game_dir, &exe_rel.replace('\\', "/"))
+        let mut exe = crate::util::paths::safe_join_relative(&game_dir, &exe_rel.replace('\\', "/"))
             .map_err(|e| e.to_string())?;
         if !exe.is_file() {
             return Err(format!("Executable not found: {exe_rel}"));
+        }
+        // Offline bypass on: run the game exe itself instead of the anti-cheat launcher.
+        if let Some(alt) = bypass_exe(appid) {
+            let dir = exe.parent().unwrap_or(&game_dir);
+            if dir.join("steam_appid.txt").is_file() && dir.join(alt).is_file() {
+                exe = dir.join(alt);
+            }
         }
         let work = exe.parent().unwrap_or(&game_dir).to_path_buf();
         std::process::Command::new(&exe)
@@ -445,12 +452,79 @@ async fn api_launch_game(State(st): State<Arc<GuiState>>, Json(req): Json<Launch
             .env("SteamGameId", appid.to_string())
             .spawn()
             .map_err(|e| format!("Couldn't start the game: {e}"))?;
-        Ok(exe_rel)
+        Ok(exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(exe_rel))
     })
     .await
     .unwrap_or_else(|e| Err(e.to_string()));
     match res {
         Ok(exe) => Json(json!({ "ok": true, "exe": exe })).into_response(),
+        Err(m) => err(StatusCode::BAD_REQUEST, &m),
+    }
+}
+
+/// Games with an offline "no anti-cheat" mode: the plain game exe that runs without the
+/// anti-cheat launcher once `steam_appid.txt` sits beside it. Offline play only.
+fn bypass_exe(appid: u32) -> Option<&'static str> {
+    match appid {
+        1245620 => Some("eldenring.exe"), // Elden Ring (EAC)
+        _ => None,
+    }
+}
+
+/// Folder holding the bypass exe for an installed game (the launch exe's folder).
+fn bypass_dir(paths: &DarkLuaPaths, appid: u32) -> Option<PathBuf> {
+    let alt = bypass_exe(appid)?;
+    let steamapps = paths.steamapps_dir_for(appid);
+    let installdir = install::manifest_installdir(&steamapps, appid)?;
+    let game_dir = crate::util::paths::safe_join_relative(&steamapps.join("common"), &installdir).ok()?;
+    let rel = crate::engine::appinfo::open_cached(paths.appinfo_path())
+        .ok()
+        .and_then(|r| r.get_launch_executable(appid))?;
+    let exe = crate::util::paths::safe_join_relative(&game_dir, &rel.replace('\\', "/")).ok()?;
+    let dir = exe.parent()?.to_path_buf();
+    dir.join(alt).is_file().then_some(dir)
+}
+
+/// Which supported installed games currently have the bypass on.
+async fn api_bypass_state(State(st): State<Arc<GuiState>>) -> impl IntoResponse {
+    let paths = st.paths.clone();
+    let apps = tokio::task::spawn_blocking(move || {
+        let mut m = serde_json::Map::new();
+        for appid in [1245620u32] {
+            if let Some(dir) = bypass_dir(&paths, appid) {
+                m.insert(appid.to_string(), json!(dir.join("steam_appid.txt").is_file()));
+            }
+        }
+        m
+    })
+    .await
+    .unwrap_or_default();
+    Json(json!({ "ok": true, "apps": apps }))
+}
+
+#[derive(Deserialize)]
+struct BypassReq {
+    appid: u32,
+    enabled: bool,
+}
+
+async fn api_bypass(State(st): State<Arc<GuiState>>, Json(req): Json<BypassReq>) -> impl IntoResponse {
+    let paths = st.paths.clone();
+    let res = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let dir = bypass_dir(&paths, req.appid).ok_or("This game has no bypass option, or isn't installed.")?;
+        let f = dir.join("steam_appid.txt");
+        if req.enabled {
+            std::fs::write(&f, format!("{}\r\n", req.appid)).map_err(|e| e.to_string())
+        } else if f.is_file() {
+            std::fs::remove_file(&f).map_err(|e| e.to_string())
+        } else {
+            Ok(())
+        }
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+    match res {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(m) => err(StatusCode::BAD_REQUEST, &m),
     }
 }
@@ -640,6 +714,8 @@ pub async fn run_gui(
         .route("/api/hook", post(api_hook))
         .route("/api/bridge", post(api_bridge))
         .route("/api/steam", post(api_steam))
+        .route("/api/bypass-state", get(api_bypass_state))
+        .route("/api/bypass", post(api_bypass))
         .route("/api/libraries", get(api_libraries))
         .route("/api/library", post(api_set_library))
         .route("/api/launch-game", post(api_launch_game))
