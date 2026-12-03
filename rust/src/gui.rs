@@ -757,7 +757,19 @@ pub async fn run_gui(
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 let seen = watch.last_seen.load(Ordering::Relaxed);
                 if seen != 0 && now_secs() - seen > 90 && !watch.closing.load(Ordering::Relaxed) {
+                    // A hidden window behind a full-screen game is throttled, not closed: while a
+                    // managed game runs, keep going and give the page a fresh 90s once it exits.
                     let paths = watch.paths.clone();
+                    let gaming = tokio::task::spawn_blocking({
+                        let p = paths.clone();
+                        move || !steamhook::running_managed_appids(&p).is_empty()
+                    })
+                    .await
+                    .unwrap_or(false);
+                    if gaming {
+                        watch.last_seen.store(now_secs(), Ordering::Relaxed);
+                        continue;
+                    }
                     let _ = tokio::task::spawn_blocking(move || {
                         stop_bridge();
                         steamhook::disable_hook(&paths);
