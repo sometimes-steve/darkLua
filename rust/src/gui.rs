@@ -455,6 +455,25 @@ async fn api_launch_game(State(st): State<Arc<GuiState>>, Json(req): Json<Launch
     }
 }
 
+/// Opens an installed game's folder in Explorer.
+async fn api_open_game_dir(State(st): State<Arc<GuiState>>, Json(req): Json<LaunchReq>) -> impl IntoResponse {
+    let steamapps = st.paths.steamapps_dir();
+    let Some(installdir) = install::manifest_installdir(&steamapps, req.appid) else {
+        return err(StatusCode::BAD_REQUEST, "Game isn't installed (no appmanifest).");
+    };
+    let dir = match crate::util::paths::safe_join_relative(&steamapps.join("common"), &installdir) {
+        Ok(d) => d,
+        Err(e) => return err(StatusCode::BAD_REQUEST, &e.to_string()),
+    };
+    if !dir.is_dir() {
+        return err(StatusCode::BAD_REQUEST, "Install folder not found. Download the game first.");
+    }
+    match std::process::Command::new("explorer.exe").arg(&dir).spawn() {
+        Ok(_) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &format!("Couldn't open folder: {e}")),
+    }
+}
+
 const FAVICON: &[u8] = include_bytes!("../../assets/darklua_icon.png");
 
 async fn favicon() -> Response {
@@ -599,6 +618,7 @@ pub async fn run_gui(
         .route("/api/bridge", post(api_bridge))
         .route("/api/steam", post(api_steam))
         .route("/api/launch-game", post(api_launch_game))
+        .route("/api/open-game-dir", post(api_open_game_dir))
         .route("/api/proxy/*rest", any(api_proxy))
         .layer(middleware::from_fn_with_state(Arc::clone(&state), guard))
         .with_state(Arc::clone(&state));

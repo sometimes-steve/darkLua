@@ -462,6 +462,10 @@ async function launchGame(appid) {
   const r = await api("/launch-game", { method: "POST", body: { appid } });
   toast(r.ok === false ? (r.error || "Couldn't launch") : "Launching " + (r.exe || "game") + "...");
 }
+async function openGameDir(appid) {
+  const r = await api("/open-game-dir", { method: "POST", body: { appid } });
+  if (r.ok === false) toast(r.error || "Couldn't open folder");
+}
 async function removeGame(appid) {
   if (!(await ensureBridge())) return;
   const x = await api("/proxy/remove", { method: "POST", body: { appid } });
@@ -527,7 +531,8 @@ function paintGame(g) {
     else if (failed) { gs.className = "gs bad"; gs.textContent = (hist.error || hist.status || "download failed"); }
     else { gs.className = "gs"; gs.textContent = "not installed"; }
     if (!g.installed) { const d = el("button", null, failed ? "Retry" : "Download"); d.onclick = () => startDownload(g.appid); ga.append(d); }
-    if (g.installed) { const l = el("button", null, "Launch"); l.onclick = () => launchGame(g.appid); ga.append(l); }
+    if (g.installed) { const l = el("button", null, "Launch"); l.onclick = () => launchGame(g.appid); ga.append(l);
+      const f = el("button", null, "Folder"); f.onclick = () => openGameDir(g.appid); ga.append(f); }
     const rm = el("button", "danger", "Remove"); rm.onclick = () => removeGame(g.appid); ga.append(rm);
   }
 }
